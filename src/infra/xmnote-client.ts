@@ -1,5 +1,9 @@
 import { BusinessCodeError, ValidationError } from "../domain/errors";
-import { isOwnPlaceholderNote } from "../domain/image-policy";
+import {
+  extractRemoteImageUrls,
+  isOwnPlaceholderNote,
+  stripPendingImageMarker,
+} from "../domain/image-policy";
 import { isbnsMatch } from "../domain/isbn";
 import type {
   UploadedImage,
@@ -21,6 +25,7 @@ import type {
 } from "../domain/models";
 import { normalizeCompactText, normalizeTitle } from "../domain/text-normalize";
 import type { EndpointFailoverController } from "./endpoint-failover";
+import { encodeMultipartFormData } from "./http-transport";
 
 export interface PaginatedResult<T> {
   items: T[];
@@ -439,12 +444,20 @@ export class HttpXMNoteClient implements XMNoteClient {
       );
     }
 
+    const normalizedTagIds = Array.isArray(latest.tagIds)
+      ? latest.tagIds
+      : Array.isArray(latest.tags)
+        ? latest.tags
+            .map((t) => t?.id)
+            .filter((id): id is number => typeof id === "number")
+        : undefined;
+
     const updatePayload: XMNoteUpdateNoteRequest = {
-      content: latest.content,
+      content: stripPendingImageMarker(latest.content),
       idea: latest.idea,
       position: latest.position,
       chapterId: latest.chapterId,
-      tagIds: latest.tagIds,
+      tagIds: normalizedTagIds,
       imageUrls,
       uploadedTicketIds,
       createdTime: latest.createdTime,
@@ -459,8 +472,7 @@ export class HttpXMNoteClient implements XMNoteClient {
         const current = await readFromFallback<XMNoteNote>(
           `/api/v1/notes/${noteId}`,
         );
-        const urls = Array.isArray(current.imageUrls) ? current.imageUrls : [];
-        if (urls.length > 0) {
+        if (extractRemoteImageUrls(current).length > 0) {
           return current;
         }
         return undefined;
@@ -495,17 +507,23 @@ export class HttpXMNoteClient implements XMNoteClient {
     mimeType: string,
     filename: string,
   ): Promise<UploadedImage> {
-    const formData = new FormData();
-    const copy = new Uint8Array(fileBytes.byteLength);
-    copy.set(fileBytes);
-    const blob = new Blob([copy], { type: mimeType });
-    formData.append("file", blob, filename);
-    formData.append("ticketId", ticketId);
+    const encoded = encodeMultipartFormData({
+      fields: [{ name: "ticketId", value: ticketId }],
+      file: {
+        name: "file",
+        filename,
+        mimeType,
+        bytes: fileBytes,
+      },
+    });
 
     return this.failover.requestJson<UploadedImage>({
       method: "POST",
       path: "/api/v1/note-images/upload",
-      body: formData,
+      headers: {
+        "Content-Type": encoded.contentType,
+      },
+      body: encoded.body,
       timeoutMs: this.failover.getUploadTimeoutMs(),
       operationName: "uploadNoteImage",
     });

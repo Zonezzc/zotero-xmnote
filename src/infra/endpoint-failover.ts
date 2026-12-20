@@ -24,7 +24,7 @@ export interface JsonRequestSpec<T> {
   method: HttpMethod;
   path: string;
   headers?: Record<string, string>;
-  body?: string | FormData;
+  body?: string | Uint8Array;
   timeoutMs?: number;
   authenticated?: boolean;
   signal?: AbortSignal;
@@ -195,7 +195,7 @@ export class EndpointFailoverController {
       }
 
       if (!fallback) {
-        throw error;
+        throw new DualEndpointOfflineError([current], [error]);
       }
 
       const isWrite = spec.method !== "GET";
@@ -223,30 +223,40 @@ export class EndpointFailoverController {
           );
         }
 
-        const reconciled = await spec.reconcileAfterWriteFailure(
-          <R>(readPath: string) =>
-            this.dispatchJson<R>(fallback, {
-              method: "GET",
-              path: readPath,
-              timeoutMs: this.config.requestTimeoutMs,
-              authenticated: true,
-              signal: spec.signal,
-            }),
-        );
-
-        if (reconciled !== undefined) {
-          this.logger.info(
-            "Reconciliation confirmed write landed on server; skipped replay",
-            { path: spec.path },
+        try {
+          const reconciled = await spec.reconcileAfterWriteFailure(
+            <R>(readPath: string) =>
+              this.dispatchJson<R>(fallback, {
+                method: "GET",
+                path: readPath,
+                timeoutMs: this.config.requestTimeoutMs,
+                authenticated: true,
+                signal: spec.signal,
+              }),
           );
-          return reconciled;
-        }
 
-        this.logger.info(
-          "Reconciliation confirmed write did not land; dispatching once on fallback",
-          { path: spec.path, fallbackEndpoint: fallback },
-        );
-        return this.dispatchJson<T>(fallback, spec);
+          if (reconciled !== undefined) {
+            this.logger.info(
+              "Reconciliation confirmed write landed on server; skipped replay",
+              { path: spec.path },
+            );
+            return reconciled;
+          }
+
+          this.logger.info(
+            "Reconciliation confirmed write did not land; dispatching once on fallback",
+            { path: spec.path, fallbackEndpoint: fallback },
+          );
+          return await this.dispatchJson<T>(fallback, spec);
+        } catch (fallbackError) {
+          if (isFailoverEligibleError(fallbackError)) {
+            throw new DualEndpointOfflineError(
+              [current, fallback],
+              [error, fallbackError],
+            );
+          }
+          throw fallbackError;
+        }
       }
 
       // Safe failover for GET or pre-send connection failures (DNS / connection refused)
@@ -288,7 +298,10 @@ export class EndpointFailoverController {
     if (authenticated && this.config.accessCode) {
       headers[this.accessAuthHeaderName] = this.config.accessCode;
     }
-    if (typeof spec.body === "string" && !headers["Content-Type"]) {
+    const hasContentType = Object.keys(headers).some(
+      (k) => k.toLowerCase() === "content-type",
+    );
+    if (typeof spec.body === "string" && !hasContentType) {
       headers["Content-Type"] = "application/json";
     }
 

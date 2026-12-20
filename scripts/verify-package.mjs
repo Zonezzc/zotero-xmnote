@@ -4,6 +4,7 @@ import path from "node:path";
 
 const ROOT = process.cwd();
 const BUILD_DIR = path.join(ROOT, ".scaffold", "build");
+const FORBIDDEN_HONORIFIC = "\u4e3b\u4eba";
 const pkg = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 );
@@ -58,6 +59,28 @@ function walkFiles(dir) {
     }
   }
   return results;
+}
+
+function verifyFtlHasLabelAttribute(ftlContent, key, localeLabel) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const entryPattern = new RegExp(
+    `^${escaped}[ \\t]*=[ \\t]*(.*)(?:\\r?\\n[ \\t]+\\..*)*`,
+    "m",
+  );
+  const match = ftlContent.match(entryPattern);
+  if (!match) {
+    fail(`${localeLabel} missing Fluent key for XUL control: ${key}`);
+    return;
+  }
+  const bareValue = (match[1] ?? "").trim();
+  if (bareValue.length > 0) {
+    fail(
+      `${localeLabel} key "${key}" must use .label attribute, not a bare value`,
+    );
+  }
+  if (!/^[ \t]+\.label\s*=\s*\S/m.test(match[0])) {
+    fail(`${localeLabel} key "${key}" is missing a non-empty .label attribute`);
+  }
 }
 
 function main() {
@@ -141,7 +164,13 @@ function main() {
     fail("prefs.js must not reference legacy extensions.zotero.zonezzc.");
   }
 
-  // Verify preferences.xhtml hygiene
+  // Verify bootstrap.js hygiene
+  const bootstrapJs = readZipFile(xpiPath, "bootstrap.js");
+  if (/\bCu\.unload\b/.test(bootstrapJs)) {
+    fail("bootstrap.js must not call removed Cu.unload()");
+  }
+
+  // Verify preferences.xhtml hygiene and XUL control Fluent .label bindings
   const prefsXhtml = readZipFile(xpiPath, "content/preferences.xhtml");
   if (/\bonload\s*=/i.test(prefsXhtml)) {
     fail("preferences.xhtml must not contain inline onload handlers");
@@ -149,6 +178,35 @@ function main() {
   const expectedFtl = `${pkg.config.addonRef}-xmnote.ftl`;
   if (!prefsXhtml.includes(expectedFtl)) {
     fail(`preferences.xhtml does not reference ${expectedFtl}`);
+  }
+
+  const zhFtl = readZipFile(xpiPath, `locale/zh-CN/${expectedFtl}`);
+  const enFtl = readZipFile(xpiPath, `locale/en-US/${expectedFtl}`);
+
+  const xulControlPattern =
+    /<(button|checkbox)\b([^>]*?)(\/>|>([\s\S]*?)<\/\1>)/gi;
+  let controlCount = 0;
+  let controlMatch;
+  while ((controlMatch = xulControlPattern.exec(prefsXhtml)) !== null) {
+    controlCount += 1;
+    const tag = controlMatch[1].toLowerCase();
+    const attrs = controlMatch[2] ?? "";
+    const innerText = (controlMatch[4] ?? "").trim();
+    const l10nMatch = attrs.match(/data-l10n-id="([^"]+)"/);
+    if (!l10nMatch) {
+      fail(`preferences.xhtml <${tag}> missing data-l10n-id: ${attrs.trim()}`);
+      continue;
+    }
+    if (tag === "button" && innerText.length > 0) {
+      fail(
+        `preferences.xhtml <button data-l10n-id="${l10nMatch[1]}"> must not contain inner text`,
+      );
+    }
+    verifyFtlHasLabelAttribute(zhFtl, l10nMatch[1], "zh-CN");
+    verifyFtlHasLabelAttribute(enFtl, l10nMatch[1], "en-US");
+  }
+  if (controlCount === 0) {
+    fail("preferences.xhtml contained zero XUL <button>/<checkbox> elements");
   }
 
   // Verify built JS bundle hygiene
@@ -160,14 +218,17 @@ function main() {
     { label: "getFilePathAsync", pattern: /getFilePathAsync/ },
     { label: "batch-delete", pattern: /batch-delete/i },
     { label: "DELETE /api/v1/", pattern: /DELETE\s+\/api\/v1\//i },
-    {
-      label: "HTTP DELETE method literal",
-      pattern: /["']DELETE["']/,
-    },
+    { label: "HTTP DELETE method literal", pattern: /["']DELETE["']/ },
     { label: "new XMLHttpRequest", pattern: /new\s+XMLHttpRequest\b/ },
     { label: "openPrefsWindow", pattern: /openPrefsWindow/ },
     { label: "ztoolkit", pattern: /ztoolkit/i },
-    { label: "forbidden honorific", pattern: /主人/ },
+    { label: "Cu.unload", pattern: /\bCu\.unload\b/ },
+    { label: "FormData global", pattern: /\bFormData\b/ },
+    {
+      label: "singular collectionTreeRow",
+      pattern: /\bcollectionTreeRow\b(?!s)/,
+    },
+    { label: "forbidden honorific", pattern: new RegExp(FORBIDDEN_HONORIFIC) },
   ];
 
   for (const check of bannedPatterns) {
@@ -212,7 +273,7 @@ function main() {
       continue;
     }
     const content = fs.readFileSync(file, "utf8");
-    if (content.includes("主人")) {
+    if (content.includes(FORBIDDEN_HONORIFIC)) {
       fail(`Forbidden honorific found in ${path.relative(ROOT, file)}`);
     }
   }
@@ -222,7 +283,7 @@ function main() {
   }
 
   console.log(
-    `[verify-package] OK: ${path.relative(ROOT, xpiPath)} (${stat.size} bytes, ${entries.length} entries, all hygiene checks passed)`,
+    `[verify-package] OK: ${path.relative(ROOT, xpiPath)} (${stat.size} bytes, ${entries.length} entries, ${controlCount} XUL controls verified, all hygiene checks passed)`,
   );
 }
 

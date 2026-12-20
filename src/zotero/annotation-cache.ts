@@ -81,27 +81,35 @@ export function createZoteroImageProbes(): ImageSourceProbes {
         | { renderAttachmentAnnotations?: (id: number) => Promise<void> }
         | undefined;
       if (typeof pdfWorker?.renderAttachmentAnnotations === "function") {
-        await pdfWorker.renderAttachmentAnnotations(attachmentId);
+        try {
+          await pdfWorker.renderAttachmentAnnotations(attachmentId);
+        } catch {
+          // Non-PDF, corrupt, or password-protected PDF: caller degrades to placeholder.
+        }
       }
     },
 
     async downloadSingleBookAttachment(annotation: ZoteroAnnotationRecord) {
       const att = annotation.rawAttachment as Zotero.Item | undefined;
-      const syncLocal = (
+      const syncRunner = (
         Zotero as unknown as {
           Sync?: {
-            Storage?: {
-              Local?: { downloadFile?: (item: Zotero.Item) => Promise<void> };
+            Runner?: {
+              downloadFile?: (item: Zotero.Item) => Promise<void>;
             };
           };
         }
-      ).Sync?.Storage?.Local;
-      if (!att || typeof syncLocal?.downloadFile !== "function") {
+      ).Sync?.Runner;
+      if (!att || typeof syncRunner?.downloadFile !== "function") {
         return false;
       }
-      await syncLocal.downloadFile(att);
-      const localPath = att.getFilePath();
-      return Boolean(localPath && (await IOUtils.exists(localPath)));
+      try {
+        await syncRunner.downloadFile(att);
+        const localPath = att.getFilePath();
+        return Boolean(localPath && (await IOUtils.exists(localPath)));
+      } catch {
+        return false;
+      }
     },
   };
 }

@@ -164,6 +164,7 @@ export interface XMNoteNote {
   position?: string;
   chapterId?: number;
   tagIds?: number[];
+  tags?: Array<{ id?: number; name?: string; [key: string]: unknown }>;
   imageUrls?: string[];
   images?: Array<string | { url?: string; [key: string]: unknown }>;
   createdTime?: number;

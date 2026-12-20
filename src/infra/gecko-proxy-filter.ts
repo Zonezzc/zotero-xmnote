@@ -1,36 +1,62 @@
 import type { RedactedLogger } from "./redacted-logger";
 
+export interface SchemeHostPort {
+  scheme: "http" | "https";
+  hostPort: string;
+}
+
 /**
- * Extracts normalized lowercase "host:port" (with explicit default port for http/https)
- * from a configured base URL. Supports IPv4, IPv6, and hostnames.
+ * Extracts normalized scheme and lowercase "host:port" (with explicit default
+ * port 80 for http and 443 for https). Supports IPv4, IPv6, and hostnames.
  */
-export function extractHostPort(urlStr: string): string | null {
+export function extractSchemeHostPort(urlStr: string): SchemeHostPort | null {
   const trimmed = urlStr.trim();
   if (!trimmed) {
     return null;
   }
   try {
     const parsed = new URL(trimmed);
+    const rawScheme = parsed.protocol.toLowerCase();
+    if (rawScheme !== "http:" && rawScheme !== "https:") {
+      return null;
+    }
+    const scheme: "http" | "https" = rawScheme === "https:" ? "https" : "http";
     const hostname = parsed.hostname.toLowerCase();
     if (!hostname) {
       return null;
     }
-    const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+    const port = parsed.port || (scheme === "https" ? "443" : "80");
     const hostPart =
       hostname.includes(":") && !hostname.startsWith("[")
         ? `[${hostname}]`
         : hostname;
-    return `${hostPart}:${port}`;
+    return {
+      scheme,
+      hostPort: `${hostPart}:${port}`,
+    };
   } catch {
     return null;
   }
 }
 
-function normalizeIncomingHostPort(rawHostPort: string): string | null {
+/**
+ * Extracts normalized lowercase "host:port" (with explicit default port for http/https)
+ * from a configured base URL. Supports IPv4, IPv6, and hostnames.
+ */
+export function extractHostPort(urlStr: string): string | null {
+  return extractSchemeHostPort(urlStr)?.hostPort ?? null;
+}
+
+function normalizeIncomingHostPort(
+  rawHostPort: string,
+  targetScheme?: "http" | "https",
+): string | null {
   const trimmed = rawHostPort.trim().toLowerCase();
   if (!trimmed) {
     return null;
   }
+  const defaultPort =
+    targetScheme === "https" ? "443" : targetScheme === "http" ? "80" : null;
   if (trimmed.startsWith("[")) {
     const closeBracket = trimmed.indexOf("]");
     if (closeBracket === -1) {
@@ -41,48 +67,61 @@ function normalizeIncomingHostPort(rawHostPort: string): string | null {
     if (rest.startsWith(":") && rest.length > 1) {
       return `${host}${rest}`;
     }
-    return host;
+    return defaultPort ? `${host}:${defaultPort}` : host;
   }
   const colonIdx = trimmed.lastIndexOf(":");
   if (colonIdx > 0 && trimmed.indexOf(":") === colonIdx) {
     return `${trimmed.slice(0, colonIdx)}:${trimmed.slice(colonIdx + 1)}`;
   }
-  return trimmed;
+  return defaultPort ? `${trimmed}:${defaultPort}` : trimmed;
 }
 
 /**
- * Pure helper determining whether a Gecko channel's hostPort matches one of the
- * user-configured XMNote endpoints and should bypass the system proxy.
+ * Pure helper determining whether a Gecko URI's (scheme, hostPort) matches one of
+ * the user-configured XMNote endpoints and should bypass the system proxy.
+ * When `targetScheme` is provided, matching is strictly scheme-aware so
+ * `http://host` (port 80) never matches `https://host` (port 443).
  * Non-matching hosts (e.g., Zotero official sync, Nutstore WebDAV) ALWAYS return false.
  */
 export function shouldBypassProxy(
   targetHostPort: string,
   configuredEndpoints: string[],
+  targetScheme?: string,
 ): boolean {
-  const normalizedTarget = normalizeIncomingHostPort(targetHostPort);
+  const rawScheme = targetScheme?.trim().toLowerCase();
+  if (rawScheme && rawScheme !== "http" && rawScheme !== "https") {
+    return false;
+  }
+  const normalizedScheme =
+    rawScheme === "http" || rawScheme === "https" ? rawScheme : undefined;
+  const normalizedTarget = normalizeIncomingHostPort(
+    targetHostPort,
+    normalizedScheme,
+  );
   if (!normalizedTarget) {
     return false;
   }
+
   for (const endpoint of configuredEndpoints) {
-    const candidate = extractHostPort(endpoint);
+    const candidate = extractSchemeHostPort(endpoint);
     if (!candidate) {
       continue;
     }
-    if (normalizedTarget === candidate) {
+    if (normalizedScheme && candidate.scheme !== normalizedScheme) {
+      continue;
+    }
+    if (normalizedTarget === candidate.hostPort) {
       return true;
     }
-    // Gecko nsIURI.hostPort omits port when it equals the scheme default (80/443).
-    const defaultHttpHost: string | null = candidate.endsWith(":80")
-      ? candidate.slice(0, -3)
-      : null;
-    const defaultHttpsHost: string | null = candidate.endsWith(":443")
-      ? candidate.slice(0, -4)
-      : null;
-    if (
-      (defaultHttpHost && normalizedTarget === defaultHttpHost) ||
-      (defaultHttpsHost && normalizedTarget === defaultHttpsHost)
-    ) {
-      return true;
+    // Back-compat when caller omits targetScheme: allow Gecko hostPort without default port
+    if (!normalizedScheme) {
+      const defaultPortSuffix = candidate.scheme === "https" ? ":443" : ":80";
+      if (candidate.hostPort.endsWith(defaultPortSuffix)) {
+        const bareHost = candidate.hostPort.slice(0, -defaultPortSuffix.length);
+        if (normalizedTarget === bareHost) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -110,19 +149,26 @@ export interface GeckoProtocolProxyService {
   ): unknown;
 }
 
-export interface GeckoProxyFilterTarget {
-  URI?: { hostPort?: string; scheme?: string };
-  hostPort?: string;
+export interface GeckoUriLike {
   scheme?: string;
+  hostPort?: string;
+  schemeIs?(scheme: string): boolean;
 }
 
+export interface GeckoProxyFilterCallback {
+  onProxyFilterResult(proxyInfo: unknown): void;
+}
+
+/**
+ * Firefox 60+/140 ESR `nsIProtocolProxyFilter` 3-argument contract:
+ * `applyFilter(aURI, aProxy, aCallback): void`.
+ */
 export interface GeckoProxyFilter {
   applyFilter(
-    service: GeckoProtocolProxyService,
-    target: GeckoProxyFilterTarget,
-    proxyInfo: unknown,
-    callback?: { onProxyFilterResult(result: unknown): void },
-  ): unknown;
+    uri: GeckoUriLike,
+    defaultProxyInfo: unknown,
+    callback: GeckoProxyFilterCallback,
+  ): void;
 }
 
 function getDefaultProtocolProxyService(): GeckoProtocolProxyService | null {
@@ -175,7 +221,7 @@ export class GeckoProxyFilterManager {
     this.unregister();
     const validEndpoints = endpoints
       .map((e) => e.trim())
-      .filter((e) => extractHostPort(e) !== null);
+      .filter((e) => extractSchemeHostPort(e) !== null);
 
     if (!enabled || validEndpoints.length === 0) {
       this.status = {
@@ -201,18 +247,32 @@ export class GeckoProxyFilterManager {
     }
 
     const filter: GeckoProxyFilter = {
-      applyFilter: (service, target, proxyInfo, callback) => {
-        const hostPort = target?.URI?.hostPort ?? target?.hostPort ?? "";
-        const match =
-          hostPort.length > 0 && shouldBypassProxy(hostPort, validEndpoints);
-        const result = match
-          ? service.newProxyInfo("direct", "", 0, "", "", 0, 0, null)
-          : proxyInfo;
-        if (callback && typeof callback.onProxyFilterResult === "function") {
+      applyFilter(uri, defaultProxyInfo, callback) {
+        let result = defaultProxyInfo;
+        try {
+          const isHttp =
+            typeof uri?.schemeIs === "function"
+              ? uri.schemeIs("http")
+              : uri?.scheme?.toLowerCase() === "http";
+          const isHttps =
+            typeof uri?.schemeIs === "function"
+              ? uri.schemeIs("https")
+              : uri?.scheme?.toLowerCase() === "https";
+          if (isHttp || isHttps) {
+            const scheme: "http" | "https" = isHttps ? "https" : "http";
+            const hostPort = uri?.hostPort ?? "";
+            if (
+              hostPort.length > 0 &&
+              shouldBypassProxy(hostPort, validEndpoints, scheme)
+            ) {
+              result = pps.newProxyInfo("direct", "", 0, "", "", 0, 0, null);
+            }
+          }
+        } catch {
+          result = defaultProxyInfo;
+        } finally {
           callback.onProxyFilterResult(result);
-          return undefined;
         }
-        return result;
       },
     };
 
@@ -226,7 +286,7 @@ export class GeckoProxyFilterManager {
         endpoints: validEndpoints,
       };
       this.logger.info("Registered Gecko proxy bypass filter", {
-        hosts: validEndpoints.map((e) => extractHostPort(e)),
+        hosts: validEndpoints.map((e) => extractSchemeHostPort(e)),
       });
     } catch (error) {
       const guidance = this.buildFallbackGuidance(validEndpoints);

@@ -6,27 +6,23 @@ export interface ProgressHandle {
   close(): void;
 }
 
-function getDefaultIcon(addonRef: string): string {
-  return `chrome://${addonRef}/content/icons/favicon@0.5x.png`;
-}
-
 /**
  * Native Zotero.ProgressWindow wrapper (zero third-party toolkit dependency).
+ * Uses valid Zotero icon keys (never chrome:// URLs).
  */
 export function showProgress(
   title: string,
   initialMessage: string,
-  addonRef: string,
+  _addonRef: string,
   win?: Window,
 ): ProgressHandle {
-  const icon = getDefaultIcon(addonRef);
   try {
     const pw = new Zotero.ProgressWindow({
       window: win,
       closeOnClick: true,
     });
-    pw.changeHeadline(title, icon);
-    const line = new pw.ItemProgress(icon, initialMessage);
+    pw.changeHeadline(title);
+    const line = new pw.ItemProgress("book", initialMessage);
     pw.show();
     return {
       update(message: string): void {
@@ -65,17 +61,16 @@ export function showProgress(
 export function showToast(
   title: string,
   message: string,
-  addonRef: string,
+  _addonRef: string,
   closeAfterMs = 3500,
   win?: Window,
 ): void {
-  const icon = getDefaultIcon(addonRef);
   try {
     const pw = new Zotero.ProgressWindow({
       window: win,
       closeOnClick: true,
     });
-    pw.changeHeadline(title, icon);
+    pw.changeHeadline(title);
     pw.addDescription(message);
     pw.show();
     pw.startCloseTimer(closeAfterMs);

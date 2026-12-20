@@ -5,6 +5,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { RedactedLogger } from "../../src/infra/redacted-logger";
 import { RetryQueueStore } from "../../src/infra/retry-queue-store";
+import { extractSingleCollectionFromContext } from "../../src/ui/menu";
+import { withTemporaryProxyBypass } from "../../src/ui/preferences-pane";
 import {
   type PrefsBackend,
   PrefsStore,
@@ -197,5 +199,150 @@ describe("PrefsStore v2 isolation and legacy detection", () => {
       map.get("extensions.zotero.xmnote.v2.primaryBaseUrl"),
       "http://fallback:8090",
     );
+  });
+
+  it("P1-2: observes branch changes across v2 pref keys and cleans up on disposeObservers", () => {
+    const map = new Map<string, string | number | boolean>();
+    const observers = new Map<symbol, () => void>();
+    const backend: PrefsBackend = {
+      get: (k) => map.get(k),
+      set: (k, v) => {
+        map.set(k, v);
+        for (const fn of observers.values()) {
+          fn();
+        }
+      },
+      clear: (k) => {
+        map.delete(k);
+        for (const fn of observers.values()) {
+          fn();
+        }
+      },
+      hasLegacyUserBranch: () => false,
+      registerObserver: (prefix, handler) => {
+        assert.equal(prefix, "extensions.zotero.xmnote.v2.");
+        const id = Symbol(prefix);
+        observers.set(id, handler);
+        return id;
+      },
+      unregisterObserver: (id) => {
+        observers.delete(id);
+      },
+    };
+
+    const store = new PrefsStore(backend);
+    let changes = 0;
+    store.observeChanges(() => {
+      changes += 1;
+    });
+
+    const prefs = store.read();
+    prefs.primaryBaseUrl = "http://changed:8090";
+    store.write(prefs);
+    assert.ok(changes > 0);
+
+    const beforeDispose = changes;
+    store.disposeObservers();
+    assert.equal(observers.size, 0);
+    store.markMigrationNoticeShown();
+    assert.equal(changes, beforeDispose);
+  });
+});
+
+describe("P0-6 collectionTreeRows helper & P1-5 temporary proxy bypass", () => {
+  it("resolves single collection safely and returns undefined on multi-select without throwing", () => {
+    const colA = { id: 1, name: "A" };
+    const colB = { id: 2, name: "B" };
+
+    assert.equal(
+      extractSingleCollectionFromContext({
+        collectionTreeRows: [{ isCollection: () => true, ref: colA }],
+      }),
+      colA,
+    );
+    assert.equal(
+      extractSingleCollectionFromContext({
+        collectionTreeRows: [
+          { isCollection: () => true, ref: colA },
+          { isCollection: () => true, ref: colB },
+        ],
+      }),
+      undefined,
+    );
+    assert.equal(
+      extractSingleCollectionFromContext({
+        collectionTreeRows: [],
+      }),
+      undefined,
+    );
+    assert.equal(
+      extractSingleCollectionFromContext({
+        collectionTreeRows: [{ isCollection: () => false, ref: colA }],
+      }),
+      undefined,
+    );
+  });
+
+  it("applies unsaved form endpoints to proxy bypass during probe and restores saved endpoints in finally", async () => {
+    const calls: Array<{ enabled: boolean; endpoints: string[] }> = [];
+    const saved = {
+      primaryBaseUrl: "http://saved:8090",
+      fallbackBaseUrl: "",
+      accessCode: "validcode123",
+      connectTimeoutMs: 4000,
+      requestTimeoutMs: 20000,
+      uploadTimeoutMs: 30000,
+      bypassProxyForEndpoints: true,
+      defaultGroupId: 0,
+      defaultGroupName: "阅读",
+      defaultSourceId: 0,
+      defaultSourceName: "Zotero",
+      wishlistGroupNames: [],
+      wishlistSourceNames: [],
+      protectedPhysicalGroupNames: [],
+      collectionGroupMap: {},
+      migrationNoticeShown: false,
+    };
+    const unsaved = {
+      ...saved,
+      primaryBaseUrl: "http://unsaved:8090",
+    };
+
+    const proxyFilter = {
+      configure(enabled: boolean, endpoints: string[]) {
+        calls.push({ enabled, endpoints });
+        return { enabled, registered: true, endpoints };
+      },
+    };
+    const prefsStore = { read: () => saved };
+
+    await withTemporaryProxyBypass(
+      unsaved,
+      prefsStore,
+      proxyFilter,
+      async () => {
+        assert.deepEqual(calls[0], {
+          enabled: true,
+          endpoints: ["http://saved:8090", "http://unsaved:8090"],
+        });
+      },
+    );
+    assert.deepEqual(calls[1], {
+      enabled: true,
+      endpoints: ["http://saved:8090"],
+    });
+
+    calls.length = 0;
+    await assert.rejects(
+      () =>
+        withTemporaryProxyBypass(unsaved, prefsStore, proxyFilter, async () => {
+          throw new Error("probe boom");
+        }),
+      /probe boom/,
+    );
+    assert.deepEqual(calls[1], {
+      enabled: true,
+      endpoints: ["http://saved:8090"],
+    });
   });
 });

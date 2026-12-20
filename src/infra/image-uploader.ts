@@ -25,7 +25,7 @@ export type TransactionalUploadResult<T> =
 /**
  * Batch-scoped transactional 4-step image uploader:
  * 1. Reserve upload tickets.
- * 2. Upload image files (FormData with file + ticketId).
+ * 2. Upload image files (RFC 7578 multipart Uint8Array with file + ticketId).
  * 3. Commit note referencing imageUrls + uploadedTicketIds.
  * 4. In finally, release ALL failed or unconsumed tickets.
  * Immediately circuit-breaks remaining uploads in this batch on code 40007.
@@ -52,6 +52,10 @@ export class TransactionalImageUploader {
 
   public isCircuitBroken(): boolean {
     return this.circuitBroken;
+  }
+
+  public getCircuitBreakError(): BusinessCodeError | null {
+    return this.circuitBreakError;
   }
 
   public async uploadAndCommit<T>(

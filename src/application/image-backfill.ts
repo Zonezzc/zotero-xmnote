@@ -22,6 +22,21 @@ export async function executeImageBackfill(input: {
   imagePayload: ImageBinaryPayload;
 }): Promise<ImageBackfillResult> {
   const { client, uploader, targetNoteId, imagePayload } = input;
+  if (uploader.isCircuitBroken()) {
+    const circuitError =
+      uploader.getCircuitBreakError() ??
+      new BusinessCodeError(
+        40007,
+        "image upload circuit-broken for current batch",
+        200,
+        "",
+      );
+    return {
+      status: "quota-circuit-broken",
+      error: circuitError,
+    };
+  }
+
   const latest = await client.getNote(targetNoteId);
   if (!isOwnPlaceholderNote(latest)) {
     return { status: "skipped-not-placeholder" };

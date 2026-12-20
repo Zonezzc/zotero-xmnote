@@ -169,6 +169,49 @@ describe("3-tier image/ink resolution & EPUB CFI isolation", () => {
     assert.equal(res.payload.source, "manual-download");
     assert.equal(downloadCalls, 1);
   });
+
+  it("P0-7: never calls renderAttachmentAnnotations for local EPUB uncached image/ink", async () => {
+    let renderCalls = 0;
+    const probes: ImageSourceProbes = {
+      checkCache: async () => null,
+      checkLocalAttachment: async () => true,
+      renderAttachmentAnnotations: async () => {
+        renderCalls += 1;
+      },
+    };
+    const res = await resolveAnnotationImageSource({
+      annotation: makeAnnotation({ attachmentFormat: "epub", type: "ink" }),
+      mode: "batch",
+      allowOnDemandDownload: false,
+      probes,
+      renderedAttachmentIds: new Set(),
+    });
+    assert.equal(renderCalls, 0);
+    assert.equal(res.status, "pending-image");
+    assert.ok(res.placeholderText.includes(PLACEHOLDER_MARKER));
+  });
+
+  it("P0-7: degrades cleanly to placeholder when PDF renderAttachmentAnnotations throws", async () => {
+    let renderCalls = 0;
+    const probes: ImageSourceProbes = {
+      checkCache: async () => null,
+      checkLocalAttachment: async () => true,
+      renderAttachmentAnnotations: async () => {
+        renderCalls += 1;
+        throw new Error("corrupt or password-protected PDF");
+      },
+    };
+    const res = await resolveAnnotationImageSource({
+      annotation: makeAnnotation({ attachmentFormat: "pdf", type: "image" }),
+      mode: "batch",
+      allowOnDemandDownload: false,
+      probes,
+      renderedAttachmentIds: new Set(),
+    });
+    assert.equal(renderCalls, 1);
+    assert.equal(res.status, "pending-image");
+    assert.ok(res.placeholderText.includes(PLACEHOLDER_MARKER));
+  });
 });
 
 describe("TransactionalImageUploader", () => {

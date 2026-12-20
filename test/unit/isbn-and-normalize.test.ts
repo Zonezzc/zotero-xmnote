@@ -17,6 +17,7 @@ import {
   normalizeCompactText,
   normalizeTitle,
   toHalfWidth,
+  toSimplifiedCjk,
 } from "../../src/domain/text-normalize";
 
 describe("ISBN normalization", () => {
@@ -55,6 +56,13 @@ describe("Text normalization and similarity", () => {
       normalizeTitle("《深度學習》——如何進行專注閱讀"),
       "深度学习: 如何进行专注阅读",
     );
+    assert.equal(toSimplifiedCjk("歷史"), "历史");
+    assert.equal(toSimplifiedCjk("閱讀"), "阅读");
+    assert.equal(toSimplifiedCjk("體系"), "体系");
+    assert.equal(toSimplifiedCjk("營銷"), "营销");
+    assert.equal(toSimplifiedCjk("規則"), "规则");
+    assert.equal(toSimplifiedCjk("邊緣"), "边缘");
+    assert.equal(toSimplifiedCjk("擇優"), "择优");
     assert.equal(
       extractMainTitle("《思考，快与慢》：关于直觉与理性的经典"),
       "思考,快与慢",

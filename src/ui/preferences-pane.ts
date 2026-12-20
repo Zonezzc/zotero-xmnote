@@ -261,6 +261,34 @@ function populateSelectOptions(
   }
 }
 
+export async function withTemporaryProxyBypass<T>(
+  formPrefs: XMNotePluginPrefs,
+  prefsStore: Pick<PrefsStore, "read">,
+  proxyFilter: Pick<GeckoProxyFilterManager, "configure">,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved = prefsStore.read();
+  const savedEndpoints = [saved.primaryBaseUrl, saved.fallbackBaseUrl].filter(
+    (url) => url.trim().length > 0,
+  );
+  const formEndpoints = [
+    formPrefs.primaryBaseUrl,
+    formPrefs.fallbackBaseUrl,
+  ].filter((url) => url.trim().length > 0);
+  const mergedEndpoints = Array.from(
+    new Set([...savedEndpoints, ...formEndpoints]),
+  );
+
+  if (formPrefs.bypassProxyForEndpoints && mergedEndpoints.length > 0) {
+    proxyFilter.configure(true, mergedEndpoints);
+  }
+  try {
+    return await fn();
+  } finally {
+    proxyFilter.configure(saved.bypassProxyForEndpoints, savedEndpoints);
+  }
+}
+
 export function mountPreferencesPane(
   win: Window,
   root: Element,
@@ -334,7 +362,7 @@ export function mountPreferencesPane(
     }
   });
 
-  listen(getEl(root, "xmnote-swap-endpoints"), "click", () => {
+  listen(getEl(root, "xmnote-swap-endpoints"), "command", () => {
     const parsed = readForm(root);
     if ("error" in parsed) {
       setStatus(root, "xmnote-config-status", parsed.error, "error");
@@ -351,7 +379,7 @@ export function mountPreferencesPane(
     );
   });
 
-  listen(getEl(root, "xmnote-test-connection"), "click", () => {
+  listen(getEl(root, "xmnote-test-connection"), "command", () => {
     void (async () => {
       const parsed = readForm(root);
       if ("error" in parsed) {
@@ -370,29 +398,36 @@ export function mountPreferencesPane(
       }
       setStatus(root, "xmnote-connection-status", "Probing...", "info");
       try {
-        const client = deps.createClient(parsed.prefs);
-        const probe = await client.getAccessAuth();
-        const [groups, sources] = await Promise.all([
-          client.listGroups(),
-          client.listSources(),
-        ]);
-        populateSelectOptions(
-          doc,
-          groupSelect,
-          groups,
-          parsed.prefs.defaultGroupId,
-        );
-        populateSelectOptions(
-          doc,
-          sourceSelect,
-          sources,
-          parsed.prefs.defaultSourceId,
-        );
-        setStatus(
-          root,
-          "xmnote-connection-status",
-          `Connected via ${probe.endpoint} (${groups.length} groups, ${sources.length} sources).`,
-          "success",
+        await withTemporaryProxyBypass(
+          parsed.prefs,
+          deps.prefsStore,
+          deps.proxyFilter,
+          async () => {
+            const client = deps.createClient(parsed.prefs);
+            const probe = await client.getAccessAuth();
+            const [groups, sources] = await Promise.all([
+              client.listGroups(),
+              client.listSources(),
+            ]);
+            populateSelectOptions(
+              doc,
+              groupSelect,
+              groups,
+              parsed.prefs.defaultGroupId,
+            );
+            populateSelectOptions(
+              doc,
+              sourceSelect,
+              sources,
+              parsed.prefs.defaultSourceId,
+            );
+            setStatus(
+              root,
+              "xmnote-connection-status",
+              `Connected via ${probe.endpoint} (${groups.length} groups, ${sources.length} sources).`,
+              "success",
+            );
+          },
         );
       } catch (error) {
         deps.logger.warn("Connection probe failed", error);
@@ -408,38 +443,55 @@ export function mountPreferencesPane(
     })();
   });
 
-  listen(getEl(root, "xmnote-refresh-metadata"), "click", () => {
+  listen(getEl(root, "xmnote-refresh-metadata"), "command", () => {
     void (async () => {
       const parsed = readForm(root);
       if ("error" in parsed) {
         setStatus(root, "xmnote-config-status", parsed.error, "error");
         return;
       }
-      setStatus(root, "xmnote-config-status", "Loading metadata...", "info");
-      try {
-        const client = deps.createClient(parsed.prefs);
-        await client.getAccessAuth();
-        const [groups, sources] = await Promise.all([
-          client.listGroups(),
-          client.listSources(),
-        ]);
-        populateSelectOptions(
-          doc,
-          groupSelect,
-          groups,
-          parsed.prefs.defaultGroupId,
-        );
-        populateSelectOptions(
-          doc,
-          sourceSelect,
-          sources,
-          parsed.prefs.defaultSourceId,
-        );
+      const validation = validatePrefs(parsed.prefs);
+      if (!validation.valid) {
         setStatus(
           root,
           "xmnote-config-status",
-          `Loaded ${groups.length} groups and ${sources.length} sources.`,
-          "success",
+          validation.errors.join("; "),
+          "error",
+        );
+        return;
+      }
+      setStatus(root, "xmnote-config-status", "Loading metadata...", "info");
+      try {
+        await withTemporaryProxyBypass(
+          parsed.prefs,
+          deps.prefsStore,
+          deps.proxyFilter,
+          async () => {
+            const client = deps.createClient(parsed.prefs);
+            await client.getAccessAuth();
+            const [groups, sources] = await Promise.all([
+              client.listGroups(),
+              client.listSources(),
+            ]);
+            populateSelectOptions(
+              doc,
+              groupSelect,
+              groups,
+              parsed.prefs.defaultGroupId,
+            );
+            populateSelectOptions(
+              doc,
+              sourceSelect,
+              sources,
+              parsed.prefs.defaultSourceId,
+            );
+            setStatus(
+              root,
+              "xmnote-config-status",
+              `Loaded ${groups.length} groups and ${sources.length} sources.`,
+              "success",
+            );
+          },
         );
       } catch (error) {
         deps.logger.warn("Metadata refresh failed", error);
@@ -455,7 +507,7 @@ export function mountPreferencesPane(
     })();
   });
 
-  listen(getEl(root, "xmnote-save-config"), "click", () => {
+  listen(getEl(root, "xmnote-save-config"), "command", () => {
     const parsed = readForm(root);
     if ("error" in parsed) {
       setStatus(root, "xmnote-config-status", parsed.error, "error");
@@ -477,7 +529,7 @@ export function mountPreferencesPane(
     setStatus(root, "xmnote-config-status", "Configuration saved.", "success");
   });
 
-  listen(getEl(root, "xmnote-reset-defaults"), "click", () => {
+  listen(getEl(root, "xmnote-reset-defaults"), "command", () => {
     const defaults = deps.prefsStore.resetDefaults();
     populateForm(root, defaults, deps.proxyFilter);
     deps.onPrefsSaved(defaults);

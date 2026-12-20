@@ -21,10 +21,15 @@ async function startup({ resourceURI, rootURI }, _reason) {
   const ctx = { rootURI: normalizedRoot };
   ctx._globalThis = ctx;
 
-  Services.scriptloader.loadSubScript(
-    `${normalizedRoot}content/scripts/__addonRef__.js`,
-    ctx,
-  );
+  const scriptUrl = `${normalizedRoot}content/scripts/__addonRef__.js`;
+  if (typeof Services.scriptloader.loadSubScriptWithOptions === "function") {
+    Services.scriptloader.loadSubScriptWithOptions(scriptUrl, {
+      target: ctx,
+      ignoreCache: true,
+    });
+  } else {
+    Services.scriptloader.loadSubScript(scriptUrl, ctx);
+  }
   await Zotero.__addonInstance__.hooks.onStartup();
 }
 
@@ -36,34 +41,27 @@ async function onMainWindowUnload({ window }, _reason) {
   await Zotero.__addonInstance__?.hooks.onMainWindowUnload(window);
 }
 
-async function shutdown({ resourceURI, rootURI }, reason) {
+async function shutdown(_data, reason) {
   if (reason === APP_SHUTDOWN) {
     return;
   }
-  if (!rootURI && resourceURI) {
-    rootURI = resourceURI.spec;
-  }
-  const normalizedRoot =
-    rootURI && rootURI.endsWith("/") ? rootURI : `${rootURI || ""}/`;
 
-  if (typeof Zotero === "undefined") {
-    Zotero = Components.classes["@zotero.org/Zotero;1"].getService(
-      Components.interfaces.nsISupports,
-    ).wrappedJSObject;
-  }
-  await Zotero.__addonInstance__?.hooks.onShutdown();
+  try {
+    if (typeof Zotero === "undefined") {
+      Zotero = Components.classes["@zotero.org/Zotero;1"].getService(
+        Components.interfaces.nsISupports,
+      ).wrappedJSObject;
+    }
+    await Zotero.__addonInstance__?.hooks.onShutdown();
 
-  Cc["@mozilla.org/intl/stringbundle;1"]
-    .getService(Components.interfaces.nsIStringBundleService)
-    .flushBundles();
-
-  if (normalizedRoot !== "/") {
-    Cu.unload(`${normalizedRoot}content/scripts/__addonRef__.js`);
-  }
-
-  if (chromeHandle) {
-    chromeHandle.destruct();
-    chromeHandle = null;
+    Cc["@mozilla.org/intl/stringbundle;1"]
+      .getService(Components.interfaces.nsIStringBundleService)
+      .flushBundles();
+  } finally {
+    if (chromeHandle) {
+      chromeHandle.destruct();
+      chromeHandle = null;
+    }
   }
 }
 

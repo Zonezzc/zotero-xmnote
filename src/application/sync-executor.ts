@@ -116,17 +116,37 @@ export async function executeSyncSession(
   }
 
   // Step 2: Dry-Run plan generation (zero writes)
-  let plan = await buildSyncPlan({
-    zoteroBooks,
-    client,
-    prefs,
-    mode,
-    activeEndpoint,
-    imageProbes: input.imageProbes,
-    allowOnDemandDownload: false,
-    nowMs,
-    onProgress: input.onProgress,
-  });
+  let plan: SyncPlan;
+  try {
+    plan = await buildSyncPlan({
+      zoteroBooks,
+      client,
+      prefs,
+      mode,
+      activeEndpoint,
+      imageProbes: input.imageProbes,
+      allowOnDemandDownload: false,
+      nowMs,
+      onProgress: input.onProgress,
+    });
+  } catch (error) {
+    if (error instanceof DualEndpointOfflineError) {
+      await retryQueue.enqueue(allKeys, "dual-endpoint-offline", nowMs);
+      report.status = "offline";
+      report.queuedOfflineKeys = allKeys;
+      report.errors.push({
+        itemKey: "*",
+        stage: "plan",
+        message: error.message,
+      });
+      logger.warn(
+        "XMNote went offline during sync planning; queued item keys for retry",
+        { count: allKeys.length },
+      );
+      return report;
+    }
+    throw error;
+  }
 
   // Step 3: Confirmation gate (and optional explicit single-book download re-plan)
   if (input.confirmPlan) {
@@ -140,17 +160,36 @@ export async function executeSyncSession(
       decision.allowOnDemandDownload &&
       plan.pendingImagePlaceholders.length > 0
     ) {
-      plan = await buildSyncPlan({
-        zoteroBooks,
-        client,
-        prefs,
-        mode: "single-manual",
-        activeEndpoint,
-        imageProbes: input.imageProbes,
-        allowOnDemandDownload: true,
-        nowMs,
-        onProgress: input.onProgress,
-      });
+      try {
+        plan = await buildSyncPlan({
+          zoteroBooks,
+          client,
+          prefs,
+          mode: "single-manual",
+          activeEndpoint,
+          imageProbes: input.imageProbes,
+          allowOnDemandDownload: true,
+          nowMs,
+          onProgress: input.onProgress,
+        });
+      } catch (error) {
+        if (error instanceof DualEndpointOfflineError) {
+          await retryQueue.enqueue(allKeys, "dual-endpoint-offline", nowMs);
+          report.status = "offline";
+          report.queuedOfflineKeys = allKeys;
+          report.errors.push({
+            itemKey: "*",
+            stage: "plan",
+            message: error.message,
+          });
+          logger.warn(
+            "XMNote went offline during single-book re-plan; queued item keys for retry",
+            { count: allKeys.length },
+          );
+          return report;
+        }
+        throw error;
+      }
     }
   }
 

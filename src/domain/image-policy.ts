@@ -49,6 +49,23 @@ export function extractRemoteImageUrls(note: XMNoteNote): string[] {
 }
 
 /**
+ * Strips the pending-image placeholder marker from note content after an image
+ * has been attached, while preserving any surrounding label or user text.
+ */
+export function stripPendingImageMarker(
+  content: string | undefined,
+): string | undefined {
+  if (typeof content !== "string") {
+    return content;
+  }
+  const cleaned = content
+    .replaceAll(PLACEHOLDER_MARKER, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || undefined;
+}
+
+/**
  * Only notes created by this plugin with the placeholder marker AND zero remote images
  * qualify for controlled targeted image backfill via GET-then-PUT.
  */
@@ -147,12 +164,16 @@ export async function resolveAnnotationImageSource(input: {
     };
   }
 
-  // Tier 2: pure local attachment -> serial offline render -> re-check cache
+  // Tier 2: pure local PDF attachment -> serial offline render -> re-check cache
   const hasLocalFile = await probes.checkLocalAttachment(annotation);
-  if (hasLocalFile) {
+  if (hasLocalFile && annotation.attachmentFormat === "pdf") {
     if (!input.renderedAttachmentIds.has(annotation.attachmentId)) {
-      await probes.renderAttachmentAnnotations(annotation.attachmentId);
       input.renderedAttachmentIds.add(annotation.attachmentId);
+      try {
+        await probes.renderAttachmentAnnotations(annotation.attachmentId);
+      } catch {
+        // Corrupt/password-protected PDF: degrade cleanly to Tier 3 placeholder.
+      }
     }
     const rendered = await probes.checkCache(annotation);
     if (rendered) {
@@ -170,11 +191,17 @@ export async function resolveAnnotationImageSource(input: {
     probes.downloadSingleBookAttachment
   ) {
     const downloaded = await probes.downloadSingleBookAttachment(annotation);
-    if (downloaded) {
+    if (downloaded && annotation.attachmentFormat === "pdf") {
       if (!input.renderedAttachmentIds.has(annotation.attachmentId)) {
-        await probes.renderAttachmentAnnotations(annotation.attachmentId);
         input.renderedAttachmentIds.add(annotation.attachmentId);
+        try {
+          await probes.renderAttachmentAnnotations(annotation.attachmentId);
+        } catch {
+          // Degrade cleanly to Tier 3 placeholder if rendering fails.
+        }
       }
+    }
+    if (downloaded) {
       const renderedAfterDownload = await probes.checkCache(annotation);
       if (renderedAfterDownload) {
         return {

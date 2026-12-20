@@ -10,9 +10,14 @@ import {
 } from "../../src/domain/errors";
 import { PLACEHOLDER_MARKER } from "../../src/domain/image-policy";
 import { EndpointFailoverController } from "../../src/infra/endpoint-failover";
-import type {
-  HttpRequestOptions,
-  HttpTransport,
+import {
+  classifyStatusZeroTransportError,
+  encodeMultipartFormData,
+  type HttpRequestOptions,
+  type HttpTransport,
+  NS_ERROR_CONNECTION_REFUSED,
+  NS_ERROR_PROXY_CONNECTION_REFUSED,
+  NS_ERROR_UNKNOWN_HOST,
 } from "../../src/infra/http-transport";
 import { RedactedLogger } from "../../src/infra/redacted-logger";
 import { HttpXMNoteClient } from "../../src/infra/xmnote-client";
@@ -339,5 +344,241 @@ describe("HttpXMNoteClient zero-delete & safe placeholder backfill", () => {
       () => client.backfillPlaceholderNote(501, ["https://cdn/a.png"], ["t-1"]),
       ValidationError,
     );
+  });
+
+  it("P0-2/P0-3: uploadNoteImage sends RFC 7578 Uint8Array multipart with explicit Content-Type boundary", async () => {
+    const captured: HttpRequestOptions[] = [];
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+    const controller = makeController({
+      async send(opts) {
+        captured.push(opts);
+        return {
+          status: 200,
+          text: JSON.stringify({
+            code: 200,
+            data: { url: "https://cdn/up.png" },
+            msg: "ok",
+          }),
+        };
+      },
+    });
+
+    const client = new HttpXMNoteClient(controller);
+    const result = await client.uploadNoteImage(
+      "ticket-abc",
+      pngBytes,
+      "image/png",
+      "annot.png",
+    );
+    assert.equal(result.url, "https://cdn/up.png");
+    assert.equal(captured.length, 1);
+
+    const req = captured[0];
+    assert.ok(req.body instanceof Uint8Array);
+    const contentType = req.headers?.["Content-Type"] ?? "";
+    const boundaryMatch = contentType.match(
+      /^multipart\/form-data; boundary=([^\s;]+)$/,
+    );
+    assert.ok(boundaryMatch, `Unexpected Content-Type: ${contentType}`);
+    const boundary = boundaryMatch[1];
+
+    const wireText = new TextDecoder("latin1").decode(req.body);
+    assert.ok(wireText.includes(`--${boundary}\r\n`));
+    assert.ok(
+      wireText.includes(
+        'Content-Disposition: form-data; name="ticketId"\r\n\r\nticket-abc\r\n',
+      ),
+    );
+    assert.ok(
+      wireText.includes(
+        'Content-Disposition: form-data; name="file"; filename="annot.png"\r\nContent-Type: image/png\r\n\r\n',
+      ),
+    );
+    assert.ok(wireText.endsWith(`\r\n--${boundary}--\r\n`));
+
+    // Verify exact binary bytes survived untouched inside the multipart payload
+    const headerBytes = new TextEncoder().encode(
+      "Content-Type: image/png\r\n\r\n",
+    );
+    let startIdx = -1;
+    for (let i = 0; i <= req.body.length - headerBytes.length; i++) {
+      let match = true;
+      for (let j = 0; j < headerBytes.length; j++) {
+        if (req.body[i + j] !== headerBytes[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        startIdx = i + headerBytes.length;
+        break;
+      }
+    }
+    assert.ok(startIdx > 0);
+    assert.deepEqual(
+      Array.from(req.body.slice(startIdx, startIdx + pngBytes.length)),
+      Array.from(pngBytes),
+    );
+
+    // Direct helper sanity check with deterministic boundary
+    const direct = encodeMultipartFormData({
+      fields: [{ name: "ticketId", value: "t1" }],
+      file: {
+        name: "file",
+        filename: 'a"b\r\n.png',
+        mimeType: "image/png\r\nX-Injected: 1",
+        bytes: new Uint8Array([1, 2, 3]),
+      },
+      boundary: "fixed-b",
+    });
+    const directText = new TextDecoder().decode(direct.body);
+    assert.equal(direct.contentType, "multipart/form-data; boundary=fixed-b");
+    assert.ok(directText.includes('filename="a_b.png"'));
+    assert.ok(directText.includes("Content-Type: image/pngX-Injected: 1\r\n"));
+    assert.ok(directText.endsWith("\r\n--fixed-b--\r\n"));
+  });
+
+  it("P1-6/P2-3: backfillPlaceholderNote reconciles via images array, normalizes tags[].id, and strips pending marker", async () => {
+    const calls: HttpRequestOptions[] = [];
+    const controller = makeController({
+      async send(opts) {
+        calls.push(opts);
+        if (opts.endpoint === PRIMARY && opts.method === "GET") {
+          return {
+            status: 200,
+            text: JSON.stringify({
+              code: 200,
+              data: {
+                id: 502,
+                bookId: 10,
+                content: `[图片标注 · 第 9 页] ${PLACEHOLDER_MARKER}`,
+                idea: "保留想法",
+                position: "p.9",
+                chapterId: 3,
+                tags: [{ id: 10 }, { id: 20 }],
+                createdTime: 1700000000000,
+                images: [],
+              },
+              msg: "ok",
+            }),
+          };
+        }
+        if (opts.endpoint === PRIMARY && opts.method === "PUT") {
+          throw new TransportError(
+            "request_timeout",
+            PRIMARY,
+            "timeout after dispatch",
+            { afterSend: true },
+          );
+        }
+        // Fallback GET returns `images: [{ url }]` instead of `imageUrls`
+        return {
+          status: 200,
+          text: JSON.stringify({
+            code: 200,
+            data: {
+              id: 502,
+              bookId: 10,
+              content: "[图片标注 · 第 9 页]",
+              images: [{ url: "https://cdn/reconciled.png" }],
+            },
+            msg: "ok",
+          }),
+        };
+      },
+    });
+
+    const client = new HttpXMNoteClient(controller);
+    const result = await client.backfillPlaceholderNote(
+      502,
+      ["https://cdn/reconciled.png"],
+      ["t-9"],
+    );
+    assert.equal(result.id, 502);
+    // Primary GET, Primary PUT (timeout), Fallback GET (reconciled -> NO replay PUT)
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.endpoint}`),
+      [`GET ${PRIMARY}`, `PUT ${PRIMARY}`, `GET ${FALLBACK}`],
+    );
+    const putBody = JSON.parse(String(calls[1].body));
+    assert.deepEqual(putBody.tagIds, [10, 20]);
+    assert.equal(putBody.content, "[图片标注 · 第 9 页]");
+    assert.ok(!String(putBody.content).includes(PLACEHOLDER_MARKER));
+  });
+
+  it("P1-7: converts single-endpoint offline and fallback reconciliation offline to DualEndpointOfflineError", async () => {
+    const logger = new RedactedLogger({ sink: { write: () => undefined } });
+    const singleController = new EndpointFailoverController({
+      config: {
+        primaryBaseUrl: PRIMARY,
+        fallbackBaseUrl: "",
+        accessCode: "abc12345",
+        connectTimeoutMs: 1000,
+        requestTimeoutMs: 2000,
+        uploadTimeoutMs: 3000,
+      },
+      transport: {
+        async send() {
+          throw new TransportError("connection_refused", PRIMARY, "down");
+        },
+      },
+      logger,
+    });
+
+    await assert.rejects(
+      () =>
+        singleController.requestJson({ method: "GET", path: "/api/v1/books" }),
+      DualEndpointOfflineError,
+    );
+
+    const dualOfflineDuringReconcile = makeController({
+      async send(opts) {
+        if (opts.endpoint === PRIMARY) {
+          throw new TransportError("request_timeout", PRIMARY, "timeout", {
+            afterSend: true,
+          });
+        }
+        throw new TransportError("connection_refused", FALLBACK, "down");
+      },
+    });
+
+    await assert.rejects(
+      () =>
+        dualOfflineDuringReconcile.requestJson({
+          method: "POST",
+          path: "/api/v1/books",
+          body: "{}",
+          reconcileAfterWriteFailure: async (read) => read("/api/v1/books"),
+        }),
+      DualEndpointOfflineError,
+    );
+  });
+
+  it("P1-8: classifies status===0 writes using xhr.channel.status nsresult", () => {
+    for (const ns of [
+      NS_ERROR_CONNECTION_REFUSED,
+      NS_ERROR_UNKNOWN_HOST,
+      NS_ERROR_PROXY_CONNECTION_REFUSED,
+    ]) {
+      const err = classifyStatusZeroTransportError({
+        method: "POST",
+        endpoint: PRIMARY,
+        channelStatus: ns,
+      });
+      assert.equal(err.afterSend, false);
+    }
+
+    const unknownWrite = classifyStatusZeroTransportError({
+      method: "POST",
+      endpoint: PRIMARY,
+      channelStatus: 0x804b000e, // NS_ERROR_NET_TIMEOUT
+    });
+    assert.equal(unknownWrite.afterSend, true);
+
+    const missingChannelWrite = classifyStatusZeroTransportError({
+      method: "PUT",
+      endpoint: PRIMARY,
+    });
+    assert.equal(missingChannelWrite.afterSend, true);
   });
 });

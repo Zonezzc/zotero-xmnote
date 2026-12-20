@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { executeImageBackfill } from "../../src/application/image-backfill";
 import { executeSyncSession } from "../../src/application/sync-executor";
 import { buildSyncPlan } from "../../src/application/sync-planner";
 import {
@@ -14,6 +15,7 @@ import {
   type XMNoteNote,
   type ZoteroBookRecord,
 } from "../../src/domain/models";
+import { TransactionalImageUploader } from "../../src/infra/image-uploader";
 import { RedactedLogger } from "../../src/infra/redacted-logger";
 import { RetryQueueStore } from "../../src/infra/retry-queue-store";
 import type { XMNoteClient } from "../../src/infra/xmnote-client";
@@ -338,5 +340,97 @@ describe("Sync planner & executor end-to-end", () => {
     assert.deepEqual(movedTo, { targetGroupId: 1, sourceGroupId: 3 });
     assert.ok(createdNotes[0].content?.includes(PLACEHOLDER_MARKER));
     assert.equal(downloadCalled, false);
+  });
+
+  it("P1-7: queues item keys when XMNote goes offline mid-session during buildSyncPlan", async () => {
+    const retryQueue = makeInMemoryRetryQueue();
+    const client = {
+      getAccessAuth: async () => ({
+        endpoint: "http://primary",
+        auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+      }),
+      listAllBooks: async () => {
+        throw new DualEndpointOfflineError(["http://primary"], []);
+      },
+      listGroups: async () => [],
+      listSources: async () => [],
+      listTags: async () => [],
+    } as unknown as XMNoteClient;
+
+    const report = await executeSyncSession({
+      zoteroBooks: [makeBook({ key: "MIDOFFLINE1" })],
+      client,
+      prefs: DEFAULT_PREFS,
+      mode: "batch",
+      imageProbes: {
+        checkCache: async () => null,
+        checkLocalAttachment: async () => false,
+        renderAttachmentAnnotations: async () => undefined,
+      },
+      retryQueue,
+      logger: new RedactedLogger({ sink: { write: () => undefined } }),
+    });
+
+    assert.equal(report.status, "offline");
+    assert.deepEqual(report.queuedOfflineKeys, ["MIDOFFLINE1"]);
+    assert.equal(report.errors[0]?.stage, "plan");
+    const queued = await retryQueue.load();
+    assert.deepEqual(
+      queued.map((e) => e.itemKey),
+      ["MIDOFFLINE1"],
+    );
+  });
+
+  it("P2-3: executeImageBackfill checks uploader.isCircuitBroken() before calling client.getNote()", async () => {
+    let getNoteCalls = 0;
+    const client = {
+      reserveUploadTickets: async () => [{ ticketId: "t-1" }],
+      uploadNoteImage: async () => {
+        throw new BusinessCodeError(40007, "quota", 200, "http://primary");
+      },
+      releaseUploadTickets: async () => undefined,
+      getNote: async () => {
+        getNoteCalls += 1;
+        return {
+          id: 900,
+          bookId: 10,
+          content: `[图片标注 · 第 1 页] ${PLACEHOLDER_MARKER}`,
+          images: [],
+        };
+      },
+    } as unknown as XMNoteClient;
+
+    const uploader = new TransactionalImageUploader({
+      client,
+      logger: new RedactedLogger({ sink: { write: () => undefined } }),
+    });
+
+    // Trip the circuit breaker first
+    const trip = await uploader.uploadAndCommit(
+      [
+        {
+          bytes: new Uint8Array([1, 2]),
+          mimeType: "image/png",
+          filename: "a.png",
+          source: "cache",
+        },
+      ],
+      async () => "never",
+    );
+    assert.equal(trip.status, "quota-circuit-broken");
+
+    const backfill = await executeImageBackfill({
+      client,
+      uploader,
+      targetNoteId: 900,
+      imagePayload: {
+        bytes: new Uint8Array([3, 4]),
+        mimeType: "image/png",
+        filename: "b.png",
+        source: "cache",
+      },
+    });
+    assert.equal(backfill.status, "quota-circuit-broken");
+    assert.equal(getNoteCalls, 0);
   });
 });

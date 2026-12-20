@@ -11,6 +11,34 @@ export interface MenuActionHandlers {
   retryOfflineQueue(win?: Window): Promise<void>;
 }
 
+export interface CollectionTreeRowLike {
+  isCollection?: () => boolean;
+  ref?: unknown;
+}
+
+export interface CollectionMenuContextLike {
+  collectionTreeRows?: ReadonlyArray<CollectionTreeRowLike>;
+}
+
+/**
+ * Resolves a single selected Zotero collection from Zotero 10's plural
+ * `context.collectionTreeRows` array without touching the removed singular
+ * property (which throws when multiple rows are selected).
+ */
+export function extractSingleCollectionFromContext(
+  context: CollectionMenuContextLike,
+): Zotero.Collection | undefined {
+  const rows = context.collectionTreeRows ?? [];
+  if (rows.length !== 1) {
+    return undefined;
+  }
+  const row = rows[0];
+  if (row?.isCollection?.() && row.ref) {
+    return row.ref as Zotero.Collection;
+  }
+  return undefined;
+}
+
 function getSelectedRegularItemsFromPane(
   event: Event,
   windowRegistry: WindowRegistry,
@@ -171,13 +199,10 @@ export class XMNoteMenuManager {
           l10nID: `${this.addonRef}-menu-sync-collection`,
           icon,
           onShowing: (_event, context) => {
-            const isCol =
-              (
-                context.collectionTreeRow as
-                  | { isCollection?: () => boolean }
-                  | undefined
-              )?.isCollection?.() ?? false;
-            context.setVisible(isCol);
+            const col = extractSingleCollectionFromContext(
+              context as unknown as CollectionMenuContextLike,
+            );
+            context.setVisible(Boolean(col));
           },
           onCommand: async (event, context) => {
             const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
@@ -187,11 +212,11 @@ export class XMNoteMenuManager {
               event as EventLike,
               fallbackWin,
             ) as Window | undefined;
-            const row = context.collectionTreeRow as
-              | { isCollection?: () => boolean; ref?: Zotero.Collection }
-              | undefined;
-            if (row?.isCollection?.() && row.ref) {
-              await this.handlers.syncCollection(row.ref, win);
+            const col = extractSingleCollectionFromContext(
+              context as unknown as CollectionMenuContextLike,
+            );
+            if (col) {
+              await this.handlers.syncCollection(col, win);
             }
           },
         },

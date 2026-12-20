@@ -23,6 +23,10 @@ export interface PrefsValidationResult {
 }
 
 function defaultZoteroPrefsBackend(): PrefsBackend {
+  const xpcomObservers = new Map<
+    symbol,
+    { prefix: string; observer: { observe: () => void } }
+  >();
   return {
     get(key: string): unknown {
       return Zotero.Prefs.get(key, true);
@@ -43,17 +47,25 @@ function defaultZoteroPrefsBackend(): PrefsBackend {
       }
     },
     registerObserver(keyPrefix: string, handler: () => void): symbol {
-      const symbol = Zotero.Prefs.registerObserver(
-        keyPrefix,
-        () => {
+      // Use XPCOM branch observer directly because Zotero.Prefs.registerObserver
+      // only dispatches exact key names, not branch prefixes.
+      const id = Symbol(keyPrefix);
+      const observer = {
+        observe: () => {
           handler();
         },
-        true,
-      );
-      return symbol;
+      };
+      Services.prefs.addObserver(keyPrefix, observer);
+      xpcomObservers.set(id, { prefix: keyPrefix, observer });
+      return id;
     },
     unregisterObserver(id: symbol): void {
-      Zotero.Prefs.unregisterObserver(id);
+      const entry = xpcomObservers.get(id);
+      if (!entry) {
+        return;
+      }
+      xpcomObservers.delete(id);
+      Services.prefs.removeObserver(entry.prefix, entry.observer);
     },
   };
 }
