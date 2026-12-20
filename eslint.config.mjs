@@ -7,9 +7,34 @@ export default zotero({
     {
       files: ["**/*.ts"],
       rules: {
-        // We disable this rule here because the template
-        // contains some unused examples and variables
-        "@typescript-eslint/no-unused-vars": "off",
+        "@typescript-eslint/no-unused-vars": [
+          "error",
+          {
+            argsIgnorePattern: "^_",
+            varsIgnorePattern: "^_",
+            caughtErrorsIgnorePattern: "^_",
+          },
+        ],
+      },
+    },
+    {
+      files: ["scripts/**/*.mjs"],
+      languageOptions: {
+        globals: {
+          console: "readonly",
+          process: "readonly",
+        },
+      },
+    },
+    {
+      files: ["addon/content/preferences.js"],
+      languageOptions: {
+        globals: {
+          window: "readonly",
+          document: "readonly",
+          MutationObserver: "readonly",
+          Zotero: "readonly",
+        },
       },
     },
   ],

@@ -1,359 +1,324 @@
 <linkset>
-  <html:link rel="localization" href="__addonRef__-preferences.ftl" />
+  <html:link rel="localization" href="__addonRef__-xmnote.ftl" />
 </linkset>
-<groupbox
-  onload="Zotero.__addonInstance__.hooks.onPrefsEvent('load', { window });"
->
+<groupbox id="zotero-xmnote-prefs-root">
   <label>
-    <html:h2>XMnote Configuration</html:h2>
+    <html:h2 data-l10n-id="__addonRef__-pref-title">XMnote v2 Settings</html:h2>
   </label>
 
-  <!-- XMnote 服务器配置 -->
   <groupbox>
     <label>
-      <html:h3>Server Settings</html:h3>
+      <html:h3 data-l10n-id="__addonRef__-pref-section-endpoints">
+        Endpoints and Auth
+      </html:h3>
     </label>
 
-    <hbox align="center">
-      <html:label for="xmnote-server-ip">Server Address / URL:</html:label>
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-primary-base-url"
+        data-l10n-id="__addonRef__-pref-primary-url"
+        style="width: 190px"
+      >
+        Primary Base URL:
+      </html:label>
       <html:input
-        type="text"
-        id="xmnote-server-ip"
-        placeholder="xmnote.local or http://192.168.1.100:8080/send"
-        style="margin-left: 10px; width: 320px"
+        type="url"
+        id="xmnote-primary-base-url"
+        placeholder="http://100.64.0.20:8090"
+        style="width: 300px"
       />
     </hbox>
 
-    <html:div style="margin-top: 4px; font-size: 11px; color: #666">
-      Paste the complete import URL shown in XMnote, or enter a host and port.
-      The separate port is ignored when a complete URL is used.
-    </html:div>
-
-    <hbox align="center" style="margin-top: 8px">
-      <html:label for="xmnote-server-port">Port:</html:label>
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-fallback-base-url"
+        data-l10n-id="__addonRef__-pref-fallback-url"
+        style="width: 190px"
+      >
+        Fallback Base URL:
+      </html:label>
       <html:input
-        type="number"
-        id="xmnote-server-port"
-        placeholder="8080"
-        min="1"
-        max="65535"
-        style="margin-left: 10px; width: 100px"
+        type="url"
+        id="xmnote-fallback-base-url"
+        placeholder="http://192.168.4.20:8090"
+        style="width: 300px"
+      />
+      <button
+        id="xmnote-swap-endpoints"
+        data-l10n-id="__addonRef__-pref-swap-endpoints"
+        style="margin-left: 8px"
+      >
+        Swap
+      </button>
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-access-code"
+        data-l10n-id="__addonRef__-pref-access-code"
+        style="width: 190px"
+      >
+        Access Code:
+      </html:label>
+      <html:input
+        type="password"
+        id="xmnote-access-code"
+        autocomplete="off"
+        placeholder="8-32 lowercase letters or digits"
+        style="width: 300px"
       />
     </hbox>
 
-    <hbox align="center" style="margin-top: 8px">
-      <html:label for="xmnote-server-timeout">Timeout (ms):</html:label>
-      <html:input
-        type="number"
-        id="xmnote-server-timeout"
-        placeholder="30000"
-        min="1000"
-        max="300000"
-        style="margin-left: 10px; width: 100px"
-      />
-    </hbox>
+    <checkbox
+      id="xmnote-bypass-proxy"
+      data-l10n-id="__addonRef__-pref-bypass-proxy"
+      label="Bypass system proxy for configured XMNote endpoints"
+      style="margin-top: 8px"
+    />
 
-    <hbox align="center" style="margin-top: 12px">
-      <button id="xmnote-test-connection">
-        Test Connection (no data sent)
+    <html:div
+      id="xmnote-proxy-status"
+      style="margin-top: 4px; font-size: 11px; color: #333"
+    ></html:div>
+
+    <hbox align="center" style="margin-top: 10px">
+      <button
+        id="xmnote-test-connection"
+        data-l10n-id="__addonRef__-pref-test-connection"
+      >
+        Test Connection
       </button>
       <html:span
         id="xmnote-connection-status"
-        style="font-weight: bold; margin-left: 10px"
+        style="margin-left: 10px; font-weight: bold"
       ></html:span>
     </hbox>
   </groupbox>
 
-  <!-- 导入选项配置 -->
   <groupbox style="margin-top: 12px">
     <label>
-      <html:h3>Import Options</html:h3>
+      <html:h3 data-l10n-id="__addonRef__-pref-section-timeouts"
+        >Timeouts</html:h3
+      >
     </label>
 
-    <vbox>
-      <checkbox
-        id="xmnote-include-notes"
-        label="Include Notes"
-        checked="true"
-      />
-
-      <checkbox
-        id="xmnote-include-annotations"
-        label="Include Annotations"
-        style="margin-top: 4px"
-        checked="true"
-      />
-
-      <checkbox
-        id="xmnote-include-metadata"
-        label="Include Metadata"
-        style="margin-top: 4px"
-        checked="true"
-      />
-
-      <checkbox
-        id="xmnote-include-current-page"
-        label="Include Current Page (Smart Detection)"
-        style="margin-top: 4px"
-        checked="true"
-      />
-      <html:div
-        style="margin-left: 20px; margin-top: 2px; font-size: 11px; color: #666"
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-connect-timeout-ms"
+        data-l10n-id="__addonRef__-pref-connect-timeout"
+        style="width: 190px"
       >
-        ✅ Auto-skips items without totalPageCount to prevent import failures
-      </html:div>
-
-      <checkbox
-        id="xmnote-include-reading-duration"
-        label="Include Reading Duration Estimation"
-        style="margin-top: 4px"
-        checked="true"
-      />
-
-      <!-- Reading Duration Configuration -->
-      <html:div style="margin-top: 12px; margin-left: 10px">
-        <html:h4 style="margin: 0; color: #333; font-size: 13px">
-          Reading Duration Settings
-        </html:h4>
-        <html:div style="font-size: 11px; color: #666; margin-bottom: 8px">
-          Configure reading duration estimation parameters:
-        </html:div>
-
-        <checkbox
-          id="xmnote-reading-duration-enabled"
-          label="Enable Reading Duration Estimation"
-          checked="true"
-          style="font-size: 12px; margin-bottom: 8px"
-        />
-
-        <hbox align="center" style="margin-top: 4px">
-          <html:label
-            for="xmnote-reading-duration-max-session-gap"
-            style="width: 200px"
-          >
-            Max Session Gap (seconds):
-          </html:label>
-          <html:input
-            type="number"
-            id="xmnote-reading-duration-max-session-gap"
-            placeholder="1800"
-            min="300"
-            max="7200"
-            style="margin-left: 10px; width: 80px"
-          />
-          <html:span style="margin-left: 5px; font-size: 11px; color: #666">
-            (30 min default)
-          </html:span>
-        </hbox>
-
-        <hbox align="center" style="margin-top: 4px">
-          <html:label
-            for="xmnote-reading-duration-min-session-duration"
-            style="width: 200px"
-          >
-            Min Session Duration (seconds):
-          </html:label>
-          <html:input
-            type="number"
-            id="xmnote-reading-duration-min-session-duration"
-            placeholder="600"
-            min="60"
-            max="3600"
-            style="margin-left: 10px; width: 80px"
-          />
-          <html:span style="margin-left: 5px; font-size: 11px; color: #666">
-            (10 min default)
-          </html:span>
-        </hbox>
-
-        <hbox align="center" style="margin-top: 4px">
-          <html:label
-            for="xmnote-reading-duration-max-session-duration"
-            style="width: 200px"
-          >
-            Max Session Duration (seconds):
-          </html:label>
-          <html:input
-            type="number"
-            id="xmnote-reading-duration-max-session-duration"
-            placeholder="14400"
-            min="1800"
-            max="28800"
-            style="margin-left: 10px; width: 80px"
-          />
-          <html:span style="margin-left: 5px; font-size: 11px; color: #666">
-            (4 hours default)
-          </html:span>
-        </hbox>
-
-        <hbox align="center" style="margin-top: 4px">
-          <html:label
-            for="xmnote-reading-duration-single-note-estimate"
-            style="width: 200px"
-          >
-            Single Note Estimate (seconds):
-          </html:label>
-          <html:input
-            type="number"
-            id="xmnote-reading-duration-single-note-estimate"
-            placeholder="600"
-            min="60"
-            max="1800"
-            style="margin-left: 10px; width: 80px"
-          />
-          <html:span style="margin-left: 5px; font-size: 11px; color: #666">
-            (10 min default)
-          </html:span>
-        </hbox>
-
-        <hbox align="center" style="margin-top: 4px">
-          <html:label
-            for="xmnote-reading-duration-reading-speed-factor"
-            style="width: 200px"
-          >
-            Reading Speed Factor:
-          </html:label>
-          <html:input
-            type="number"
-            id="xmnote-reading-duration-reading-speed-factor"
-            placeholder="1.2"
-            min="0.5"
-            max="3.0"
-            step="0.1"
-            style="margin-left: 10px; width: 80px"
-          />
-          <html:span style="margin-left: 5px; font-size: 11px; color: #666">
-            (1.2 default)
-          </html:span>
-        </hbox>
-      </html:div>
-
-      <html:div style="margin-top: 12px">
-        <html:h4 style="margin: 0; color: #333; font-size: 13px"
-          >Punctuation Replacement Options
-        </html:h4>
-        <html:div style="font-size: 11px; color: #666; margin-bottom: 8px">
-          Choose which English punctuation marks to replace with Chinese
-          equivalents:
-        </html:div>
-
-        <html:div
-          style="
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 4px;
-            margin-left: 10px;
-          "
-        >
-          <checkbox
-            id="xmnote-punctuation-comma"
-            label="Comma: , → ，"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-period"
-            label="Period: . → 。"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-question-mark"
-            label="Question: ? → ？"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-exclamation-mark"
-            label="Exclamation: ! → ！"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-colon"
-            label="Colon: : → ："
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-semicolon"
-            label="Semicolon: ; → ；"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-parentheses"
-            label="Parentheses: () → （）"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-brackets"
-            label="Brackets: [] → ［］"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-braces"
-            label="Braces: {} → ｛｝"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-double-quotes"
-            label="Double Quotes: English → Chinese"
-            checked="false"
-            style="font-size: 12px"
-          />
-          <checkbox
-            id="xmnote-punctuation-single-quotes"
-            label="Single Quotes: English → Chinese"
-            checked="false"
-            style="font-size: 12px"
-          />
-        </html:div>
-      </html:div>
-    </vbox>
-
-    <hbox align="center" style="margin-top: 12px">
-      <html:label for="xmnote-batch-size">Batch Size:</html:label>
+        Connect Timeout (ms):
+      </html:label>
       <html:input
         type="number"
-        id="xmnote-batch-size"
-        placeholder="10"
-        min="1"
-        max="100"
-        style="margin-left: 10px; width: 80px"
+        id="xmnote-connect-timeout-ms"
+        min="500"
+        max="30000"
+        style="width: 110px"
       />
     </hbox>
 
-    <hbox align="center" style="margin-top: 8px">
-      <html:label for="xmnote-retry-count">Retry Count:</html:label>
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-request-timeout-ms"
+        data-l10n-id="__addonRef__-pref-request-timeout"
+        style="width: 190px"
+      >
+        Request Timeout (ms):
+      </html:label>
       <html:input
         type="number"
-        id="xmnote-retry-count"
-        placeholder="3"
-        min="0"
-        max="10"
-        style="margin-left: 10px; width: 80px"
+        id="xmnote-request-timeout-ms"
+        min="1000"
+        max="120000"
+        style="width: 110px"
+      />
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-upload-timeout-ms"
+        data-l10n-id="__addonRef__-pref-upload-timeout"
+        style="width: 190px"
+      >
+        Upload Timeout (ms):
+      </html:label>
+      <html:input
+        type="number"
+        id="xmnote-upload-timeout-ms"
+        min="1000"
+        max="180000"
+        style="width: 110px"
       />
     </hbox>
   </groupbox>
 
-  <!-- 操作按钮 -->
-  <hbox style="margin-top: 16px">
-    <button id="xmnote-reset-defaults" style="margin-right: 10px">
+  <groupbox style="margin-top: 12px">
+    <label>
+      <html:h3 data-l10n-id="__addonRef__-pref-section-mapping">
+        Groups, Sources and Policies
+      </html:h3>
+    </label>
+
+    <hbox align="center" style="margin-top: 6px">
+      <button
+        id="xmnote-refresh-metadata"
+        data-l10n-id="__addonRef__-pref-refresh-metadata"
+      >
+        Load Groups and Sources
+      </button>
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-group-picker"
+        data-l10n-id="__addonRef__-pref-group-picker"
+        style="width: 190px"
+      >
+        Select Reading Group:
+      </html:label>
+      <html:select id="xmnote-group-picker" style="width: 220px"></html:select>
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-default-group-id"
+        data-l10n-id="__addonRef__-pref-default-group"
+        style="width: 190px"
+      >
+        Default Group ID / Name:
+      </html:label>
+      <html:input
+        type="number"
+        id="xmnote-default-group-id"
+        min="0"
+        style="width: 80px"
+      />
+      <html:input
+        type="text"
+        id="xmnote-default-group-name"
+        style="width: 190px; margin-left: 8px"
+      />
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-source-picker"
+        data-l10n-id="__addonRef__-pref-source-picker"
+        style="width: 190px"
+      >
+        Select Zotero Source:
+      </html:label>
+      <html:select id="xmnote-source-picker" style="width: 220px"></html:select>
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-default-source-id"
+        data-l10n-id="__addonRef__-pref-default-source"
+        style="width: 190px"
+      >
+        Default Source ID / Name:
+      </html:label>
+      <html:input
+        type="number"
+        id="xmnote-default-source-id"
+        min="0"
+        style="width: 80px"
+      />
+      <html:input
+        type="text"
+        id="xmnote-default-source-name"
+        style="width: 190px; margin-left: 8px"
+      />
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-wishlist-group-names"
+        data-l10n-id="__addonRef__-pref-wishlist-groups"
+        style="width: 190px"
+      >
+        Wishlist Group Names:
+      </html:label>
+      <html:input
+        type="text"
+        id="xmnote-wishlist-group-names"
+        style="width: 300px"
+      />
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-wishlist-source-names"
+        data-l10n-id="__addonRef__-pref-wishlist-sources"
+        style="width: 190px"
+      >
+        Wishlist Source Names:
+      </html:label>
+      <html:input
+        type="text"
+        id="xmnote-wishlist-source-names"
+        style="width: 300px"
+      />
+    </hbox>
+
+    <hbox align="center" style="margin-top: 6px">
+      <html:label
+        for="xmnote-protected-physical-group-names"
+        data-l10n-id="__addonRef__-pref-protected-groups"
+        style="width: 190px"
+      >
+        Protected Physical Groups:
+      </html:label>
+      <html:input
+        type="text"
+        id="xmnote-protected-physical-group-names"
+        style="width: 300px"
+      />
+    </hbox>
+
+    <vbox style="margin-top: 8px">
+      <html:label
+        for="xmnote-collection-group-map"
+        data-l10n-id="__addonRef__-pref-collection-map"
+      >
+        Collection to Group ID Map (JSON):
+      </html:label>
+      <html:textarea
+        id="xmnote-collection-group-map"
+        rows="4"
+        style="width: 490px; font-family: monospace; margin-top: 4px"
+      ></html:textarea>
+    </vbox>
+
+    <checkbox
+      id="xmnote-migration-notice-shown"
+      data-l10n-id="__addonRef__-pref-migration-shown"
+      label="Legacy v1 migration notice acknowledged"
+      style="margin-top: 8px"
+    />
+  </groupbox>
+
+  <hbox style="margin-top: 14px">
+    <button
+      id="xmnote-reset-defaults"
+      data-l10n-id="__addonRef__-pref-reset-defaults"
+      style="margin-right: 10px"
+    >
       Reset Defaults
     </button>
-
-    <button id="xmnote-save-config">Save Configuration</button>
+    <button
+      id="xmnote-save-config"
+      data-l10n-id="__addonRef__-pref-save-config"
+    >
+      Save Configuration
+    </button>
   </hbox>
 
-  <!-- 状态信息 -->
-  <vbox style="margin-top: 12px">
-    <html:div
-      id="xmnote-config-status"
-      style="padding: 8px; border-radius: 4px; display: none"
-    ></html:div>
-  </vbox>
+  <html:div
+    id="xmnote-config-status"
+    style="margin-top: 10px; font-size: 12px; display: none"
+  ></html:div>
 </groupbox>

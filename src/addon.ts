@@ -1,27 +1,35 @@
 import { config } from "../package.json";
+import type { EndpointFailoverController } from "./infra/endpoint-failover";
+import type { GeckoProxyFilterManager } from "./infra/gecko-proxy-filter";
+import type { RedactedLogger } from "./infra/redacted-logger";
+import type { RetryQueueStore } from "./infra/retry-queue-store";
+import type { XMNoteClient } from "./infra/xmnote-client";
+import type { XMNoteMenuManager } from "./ui/menu";
+import type { PrefsStore } from "./zotero/prefs-store";
+import type { WindowRegistry } from "./zotero/window-registry";
 import hooks from "./hooks";
-import { createZToolkit } from "./utils/ztoolkit";
-import { ExportDialog } from "./modules/ui/exportDialog";
-import { getDataExporter } from "./modules/exporter";
-import { configManager } from "./modules/config/settings";
-import { getXMnoteApiClient } from "./modules/xmnote/api";
+
+export interface AddonRuntime {
+  prefsStore: PrefsStore;
+  logger: RedactedLogger;
+  proxyFilter: GeckoProxyFilterManager;
+  failover: EndpointFailoverController;
+  client: XMNoteClient;
+  retryQueue: RetryQueueStore;
+  windowRegistry: WindowRegistry;
+  menuManager: XMNoteMenuManager;
+}
 
 class Addon {
   public data: {
     alive: boolean;
     config: typeof config;
-    // Env type, see build.js
     env: "development" | "production";
-    initialized?: boolean;
-    ztoolkit: ZToolkit;
-    locale?: {
-      current: any;
-    };
+    initialized: boolean;
+    prefPaneID?: string;
   };
-  // Lifecycle hooks
   public hooks: typeof hooks;
-  // APIs
-  public api: object;
+  public runtime!: AddonRuntime;
 
   constructor() {
     this.data = {
@@ -29,15 +37,8 @@ class Addon {
       config,
       env: __env__,
       initialized: false,
-      ztoolkit: createZToolkit(),
     };
     this.hooks = hooks;
-    this.api = {
-      ExportDialog,
-      getDataExporter,
-      configManager,
-      getXMnoteApiClient,
-    };
   }
 }
 

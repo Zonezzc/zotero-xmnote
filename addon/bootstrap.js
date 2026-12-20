@@ -1,58 +1,50 @@
-/**
- * Most of this code is from Zotero team's official Make It Red example[1]
- * or the Zotero 7 documentation[2].
- * [1] https://github.com/zotero/make-it-red
- * [2] https://www.zotero.org/support/dev/zotero_7_for_developers
- */
-
 var chromeHandle;
 
-function install(data, reason) {}
+function install(_data, _reason) {}
 
-async function startup({ id, version, resourceURI, rootURI }, reason) {
+async function startup({ resourceURI, rootURI }, _reason) {
   await Zotero.initializationPromise;
 
-  // String 'rootURI' introduced in Zotero 7
   if (!rootURI) {
     rootURI = resourceURI.spec;
   }
+  const normalizedRoot = rootURI.endsWith("/") ? rootURI : `${rootURI}/`;
 
-  var aomStartup = Components.classes[
+  const aomStartup = Components.classes[
     "@mozilla.org/addons/addon-manager-startup;1"
   ].getService(Components.interfaces.amIAddonManagerStartup);
-  var manifestURI = Services.io.newURI(rootURI + "manifest.json");
+  const manifestURI = Services.io.newURI(`${normalizedRoot}manifest.json`);
   chromeHandle = aomStartup.registerChrome(manifestURI, [
-    ["content", "__addonRef__", rootURI + "content/"],
+    ["content", "__addonRef__", `${normalizedRoot}content/`],
   ]);
 
-  /**
-   * Global variables for plugin code.
-   * The `_globalThis` is the global root variable of the plugin sandbox environment
-   * and all child variables assigned to it is globally accessible.
-   * See `src/index.ts` for details.
-   */
-  const ctx = { rootURI };
+  const ctx = { rootURI: normalizedRoot };
   ctx._globalThis = ctx;
 
   Services.scriptloader.loadSubScript(
-    `${rootURI}/content/scripts/__addonRef__.js`,
+    `${normalizedRoot}content/scripts/__addonRef__.js`,
     ctx,
   );
   await Zotero.__addonInstance__.hooks.onStartup();
 }
 
-async function onMainWindowLoad({ window }, reason) {
+async function onMainWindowLoad({ window }, _reason) {
   await Zotero.__addonInstance__?.hooks.onMainWindowLoad(window);
 }
 
-async function onMainWindowUnload({ window }, reason) {
+async function onMainWindowUnload({ window }, _reason) {
   await Zotero.__addonInstance__?.hooks.onMainWindowUnload(window);
 }
 
-async function shutdown({ id, version, resourceURI, rootURI }, reason) {
+async function shutdown({ resourceURI, rootURI }, reason) {
   if (reason === APP_SHUTDOWN) {
     return;
   }
+  if (!rootURI && resourceURI) {
+    rootURI = resourceURI.spec;
+  }
+  const normalizedRoot =
+    rootURI && rootURI.endsWith("/") ? rootURI : `${rootURI || ""}/`;
 
   if (typeof Zotero === "undefined") {
     Zotero = Components.classes["@zotero.org/Zotero;1"].getService(
@@ -65,7 +57,9 @@ async function shutdown({ id, version, resourceURI, rootURI }, reason) {
     .getService(Components.interfaces.nsIStringBundleService)
     .flushBundles();
 
-  Cu.unload(`${rootURI}/content/scripts/__addonRef__.js`);
+  if (normalizedRoot !== "/") {
+    Cu.unload(`${normalizedRoot}content/scripts/__addonRef__.js`);
+  }
 
   if (chromeHandle) {
     chromeHandle.destruct();
@@ -73,4 +67,4 @@ async function shutdown({ id, version, resourceURI, rootURI }, reason) {
   }
 }
 
-async function uninstall(data, reason) {}
+async function uninstall(_data, _reason) {}

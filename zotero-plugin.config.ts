@@ -33,16 +33,14 @@ export default defineConfig({
           __env__: `"${process.env.NODE_ENV}"`,
         },
         bundle: true,
-        target: "firefox115",
+        target: "firefox140",
         outfile: `.scaffold/build/addon/content/scripts/${pkg.config.addonRef}.js`,
       },
     ],
   },
 
   test: {
+    entries: "test/integration",
     waitForPlugin: `() => Zotero.${pkg.config.addonInstance}.data.initialized`,
   },
-
-  // If you need to see a more detailed log, uncomment the following line:
-  // logLevel: "trace",
 });

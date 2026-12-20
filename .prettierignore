@@ -1,7 +1,10 @@
 .vscode
+.scaffold
 build
 logs
 node_modules
 package-lock.json
 yarn.lock
 pnpm-lock.yaml
+typings/prefs.d.ts
+typings/i10n.d.ts

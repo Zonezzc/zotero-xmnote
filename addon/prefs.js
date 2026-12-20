@@ -1,2 +1,16 @@
-pref("enable", true);
-pref("input", "This is input");
+pref("primaryBaseUrl", "");
+pref("fallbackBaseUrl", "");
+pref("accessCode", "");
+pref("connectTimeoutMs", 4000);
+pref("requestTimeoutMs", 20000);
+pref("uploadTimeoutMs", 30000);
+pref("bypassProxyForEndpoints", true);
+pref("defaultGroupId", 0);
+pref("defaultGroupName", "阅读");
+pref("defaultSourceId", 0);
+pref("defaultSourceName", "Zotero");
+pref("wishlistGroupNames", '["待评估/种草池"]');
+pref("wishlistSourceNames", '["未拥有/种草"]');
+pref("protectedPhysicalGroupNames", '["历史/实体藏书"]');
+pref("collectionGroupMap", "{}");
+pref("migrationNoticeShown", false);

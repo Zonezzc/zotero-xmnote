@@ -7,8 +7,22 @@
 declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
-      "enable": boolean;
-      "input": string;
+      "primaryBaseUrl": string;
+      "fallbackBaseUrl": string;
+      "accessCode": string;
+      "connectTimeoutMs": number;
+      "requestTimeoutMs": number;
+      "uploadTimeoutMs": number;
+      "bypassProxyForEndpoints": boolean;
+      "defaultGroupId": number;
+      "defaultGroupName": string;
+      "defaultSourceId": number;
+      "defaultSourceName": string;
+      "wishlistGroupNames": string;
+      "wishlistSourceNames": string;
+      "protectedPhysicalGroupNames": string;
+      "collectionGroupMap": string;
+      "migrationNoticeShown": boolean;
     };
   }
 }
