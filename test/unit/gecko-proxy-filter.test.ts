@@ -101,7 +101,7 @@ describe("Gecko proxy bypass filter", () => {
     );
   });
 
-  it("uses Firefox 140 ESR 3-arg applyFilter contract, handles non-host URIs, and guarantees callback invocation", () => {
+  it("uses Firefox 140/153 ESR 3-arg applyFilter contract, handles non-host URIs, and guarantees callback invocation", () => {
     let registered: GeckoProxyFilter | null = null;
     let unregistered = false;
     let shouldThrowInNewProxyInfo = false;

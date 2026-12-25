@@ -4,7 +4,7 @@ Guidance for coding agents working in `Zonezzc/zotero-xmnote` (`v2.0.0-beta.1`).
 
 ## Version & Legacy Isolation
 
-- Target runtime: **Zotero 8.0–10.\*** (`esbuild` target `firefox140`, Node.js `22` LTS).
+- Target runtime: **Zotero 8.0–11.\*** (`esbuild` floor `firefox140` for Zotero 8–10, compatible with Zotero 11 / Gecko 153 ESR; Node.js `22` LTS).
 - Legacy Zotero 7 / `/send` snapshots live permanently on tag `v1.7.0` / branch `legacy/v1`. Do NOT reintroduce `/send`, Zotero 7 shims, or `zotero-plugin-toolkit`.
 - Never run `git push`, `npm run release`, or create git tags without explicit user instruction.
 - Never send live HTTP requests to `100.64.0.20:8090` or `192.168.4.20:8090` during local development or tests.

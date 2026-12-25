@@ -6,8 +6,11 @@ export interface WindowLike {
 }
 
 export interface ZoteroPaneLike {
+  libraryView?: unknown;
+  collectionsView?: unknown;
   getSelectedItems?(): unknown[];
-  getSelectedCollection?(): unknown;
+  getSelectedCollections?(asID?: boolean): unknown[];
+  getSelectedCollection?(asID?: boolean): unknown;
 }
 
 export interface WindowController<TWindow extends WindowLike = WindowLike> {

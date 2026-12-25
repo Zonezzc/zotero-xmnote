@@ -138,7 +138,7 @@ function main() {
       `manifest strict_min_version mismatch: ${zoteroApp?.strict_min_version}`,
     );
   }
-  if (zoteroApp?.strict_max_version !== "10.*") {
+  if (zoteroApp?.strict_max_version !== "11.*") {
     fail(
       `manifest strict_max_version mismatch: ${zoteroApp?.strict_max_version}`,
     );
@@ -168,6 +168,11 @@ function main() {
   const bootstrapJs = readZipFile(xpiPath, "bootstrap.js");
   if (/\bCu\.unload\b/.test(bootstrapJs)) {
     fail("bootstrap.js must not call removed Cu.unload()");
+  }
+  if (!/allowUnsafeURL\s*:\s*true/.test(bootstrapJs)) {
+    fail(
+      "bootstrap.js must pass allowUnsafeURL: true for Gecko 153 jar:file: loading",
+    );
   }
 
   // Verify preferences.xhtml hygiene and XUL control Fluent .label bindings

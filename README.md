@@ -1,10 +1,10 @@
 # Zotero XMnote 插件 (`v2.0.0-beta.1`)
 
-[![Zotero 8-10](https://img.shields.io/badge/Zotero-8--10-CC2936?style=flat-square&logo=zotero&logoColor=white)](https://www.zotero.org/)
+[![Zotero 8-11](https://img.shields.io/badge/Zotero-8--11-CC2936?style=flat-square&logo=zotero&logoColor=white)](https://www.zotero.org/)
 [![CI](https://github.com/Zonezzc/zotero-xmnote/actions/workflows/ci.yml/badge.svg)](https://github.com/Zonezzc/zotero-xmnote/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Zonezzc/zotero-xmnote?style=flat-square)](LICENSE)
 
-面向 **Zotero 8–10**（构建基线 `firefox140`）与 **纸间书摘 Web API v1** 的彻底重构版本，支持双端点主备转移、Gecko 单域名代理绕过、坚果云 WebDAV 零触发 SQLite 扫描、PDF/EPUB 全类型标注、`image`/`ink` 事务化附图与跨端幂等去重。
+面向 **Zotero 8–11**（构建基线 `firefox140`，兼容 Zotero 11 / Gecko 153 ESR）与 **纸间书摘 Web API v1** 的彻底重构版本，支持双端点主备转移、Gecko 单域名代理绕过、坚果云 WebDAV 零触发 SQLite 扫描、PDF/EPUB 全类型标注、`image`/`ink` 事务化附图与跨端幂等去重。
 
 > **旧版用户提示**：`v2.0.0-beta.1` 已移除 Zotero 7 兼容层与旧版 `/send` 导入接口。仍依赖 Zotero 7 或旧版 `/send` 接口的用户，请固定使用 **tag `v1.7.0`**（归档分支 **`legacy/v1`**）。
 
@@ -12,7 +12,7 @@
 
 ## 核心特性
 
-- **Zotero 8–10 原生架构**：彻底移除 `zotero-plugin-toolkit` 依赖，严格区分 App-level（`Zotero.MenuManager`、`Zotero.PreferencePanes`、Gecko 代理过滤器、配置观察器）与 Window-level（`Map<Window, WindowController>`）生命周期，消除重复菜单与全局 `ZoteroPane` 耦合。
+- **Zotero 8–11 原生架构**：彻底移除 `zotero-plugin-toolkit` 依赖，严格区分 App-level（`Zotero.MenuManager`、`Zotero.PreferencePanes`、Gecko 代理过滤器、配置观察器）与 Window-level（`Map<Window, WindowController>`）生命周期，消除重复菜单与全局 `ZoteroPane` 耦合。
 - **双端点主备转移与代理绕过**：
   - 支持配置 `primaryBaseUrl`、`fallbackBaseUrl` 与密码型 `Access Code`（校验 `/^[a-z0-9]{8,32}$/`，全链路日志脱敏为 `***`），设置页支持一键主备互换。
   - 通过 XPCOM `nsIProtocolProxyService.registerFilter` 仅对命中配置端点 `host:port` 的请求直连，不干扰 Zotero 官方同步与坚果云 WebDAV；若宿主受限则提示 `network.proxy.no_proxies_on` 兜底。

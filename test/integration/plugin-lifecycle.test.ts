@@ -1,9 +1,9 @@
 import { assert } from "chai";
 
 describe("Zotero XMnote v2 lifecycle integration", function () {
-  it("runs on Zotero 8, 9, or 10", function () {
+  it("runs on Zotero 8, 9, 10, or 11", function () {
     const major = Number.parseInt(Zotero.version.split(".")[0], 10);
-    assert.include([8, 9, 10], major);
+    assert.include([8, 9, 10, 11], major);
   });
 
   it("initializes v2 runtime cleanly", function () {

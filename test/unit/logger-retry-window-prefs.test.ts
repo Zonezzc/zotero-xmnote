@@ -5,7 +5,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { RedactedLogger } from "../../src/infra/redacted-logger";
 import { RetryQueueStore } from "../../src/infra/retry-queue-store";
-import { extractSingleCollectionFromContext } from "../../src/ui/menu";
+import {
+  extractSingleCollectionFromContext,
+  extractSingleCollectionFromPane,
+} from "../../src/ui/menu";
 import { withTemporaryProxyBypass } from "../../src/ui/preferences-pane";
 import {
   type PrefsBackend,
@@ -344,5 +347,113 @@ describe("P0-6 collectionTreeRows helper & P1-5 temporary proxy bypass", () => {
       enabled: true,
       endpoints: ["http://saved:8090"],
     });
+  });
+});
+
+describe("Zotero 11.0 runtime compatibility", () => {
+  it("resolves single collection safely via getSelectedCollections() and guards null views", () => {
+    const colA = { id: 1, name: "A" };
+    const colB = { id: 2, name: "B" };
+
+    let deprecatedCalled = false;
+    assert.equal(
+      extractSingleCollectionFromPane({
+        libraryView: {},
+        collectionsView: {},
+        getSelectedCollections: () => [colA],
+        getSelectedCollection: () => {
+          deprecatedCalled = true;
+          throw new Error("deprecated getSelectedCollection() must not run");
+        },
+      }),
+      colA,
+    );
+    assert.equal(deprecatedCalled, false);
+
+    assert.equal(
+      extractSingleCollectionFromPane({
+        libraryView: {},
+        collectionsView: {},
+        getSelectedCollections: () => [],
+      }),
+      undefined,
+    );
+    assert.equal(
+      extractSingleCollectionFromPane({
+        libraryView: {},
+        collectionsView: {},
+        getSelectedCollections: () => [colA, colB],
+      }),
+      undefined,
+    );
+
+    // Zotero 11 reader-only window: libraryView / collectionsView are null
+    let calledOnNullView = false;
+    assert.equal(
+      extractSingleCollectionFromPane({
+        libraryView: null,
+        collectionsView: {},
+        getSelectedCollections: () => {
+          calledOnNullView = true;
+          return [colA];
+        },
+      }),
+      undefined,
+    );
+    assert.equal(
+      extractSingleCollectionFromPane({
+        libraryView: {},
+        collectionsView: null,
+        getSelectedCollections: () => {
+          calledOnNullView = true;
+          return [colA];
+        },
+      }),
+      undefined,
+    );
+    assert.equal(calledOnNullView, false);
+
+    // Zotero 8/9 fallback when plural getSelectedCollections is unavailable
+    assert.equal(
+      extractSingleCollectionFromPane({
+        getSelectedCollection: () => colB,
+      }),
+      colB,
+    );
+
+    // Swallows errors thrown by getSelectedCollections()
+    assert.equal(
+      extractSingleCollectionFromPane({
+        libraryView: {},
+        collectionsView: {},
+        getSelectedCollections: () => {
+          throw new Error("view torn down");
+        },
+      }),
+      undefined,
+    );
+  });
+
+  it("declares strict_min_version 8.0 and strict_max_version 11.* in addon/manifest.json", async () => {
+    const raw = await fs.readFile(
+      path.resolve(process.cwd(), "addon/manifest.json"),
+      "utf8",
+    );
+    const manifest = JSON.parse(raw) as {
+      applications?: {
+        zotero?: { strict_min_version?: string; strict_max_version?: string };
+      };
+    };
+    assert.equal(manifest.applications?.zotero?.strict_min_version, "8.0");
+    assert.equal(manifest.applications?.zotero?.strict_max_version, "11.*");
+  });
+
+  it("passes allowUnsafeURL: true in addon/bootstrap.js for Gecko 153 jar:file: script loading", async () => {
+    const bootstrapJs = await fs.readFile(
+      path.resolve(process.cwd(), "addon/bootstrap.js"),
+      "utf8",
+    );
+    assert.match(bootstrapJs, /loadSubScriptWithOptions\s*\(/);
+    assert.match(bootstrapJs, /allowUnsafeURL\s*:\s*true/);
   });
 });

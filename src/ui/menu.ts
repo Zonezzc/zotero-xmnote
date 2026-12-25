@@ -3,6 +3,7 @@ import type {
   EventLike,
   WindowLike,
   WindowRegistry,
+  ZoteroPaneLike,
 } from "../zotero/window-registry";
 
 export interface MenuActionHandlers {
@@ -21,7 +22,7 @@ export interface CollectionMenuContextLike {
 }
 
 /**
- * Resolves a single selected Zotero collection from Zotero 10's plural
+ * Resolves a single selected Zotero collection from Zotero 10–11's plural
  * `context.collectionTreeRows` array without touching the removed singular
  * property (which throws when multiple rows are selected).
  */
@@ -39,15 +40,54 @@ export function extractSingleCollectionFromContext(
   return undefined;
 }
 
+/**
+ * Resolves a single selected collection from a window's ZoteroPane without
+ * crashing in Zotero 11 reader-only windows (where `libraryView` and
+ * `collectionsView` are null) and without calling removed
+ * `ZoteroPane.getSelectedCollection()` on Zotero 10–11.
+ */
+export function extractSingleCollectionFromPane(
+  pane?: ZoteroPaneLike,
+): Zotero.Collection | undefined {
+  if (!pane) {
+    return undefined;
+  }
+  if ("libraryView" in pane && !pane.libraryView) {
+    return undefined;
+  }
+  if ("collectionsView" in pane && !pane.collectionsView) {
+    return undefined;
+  }
+  try {
+    if (typeof pane.getSelectedCollections === "function") {
+      const cols = pane.getSelectedCollections() ?? [];
+      return cols.length === 1 ? (cols[0] as Zotero.Collection) : undefined;
+    }
+    return pane.getSelectedCollection?.() as Zotero.Collection | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function getSelectedRegularItemsFromPane(
   event: Event,
   windowRegistry: WindowRegistry,
+  fallbackWin?: WindowLike,
 ): { items: Zotero.Item[]; win?: Window } {
-  const win = windowRegistry.resolveWindowFromEvent(event as EventLike) as
-    | Window
-    | undefined;
-  const pane = windowRegistry.resolveZoteroPaneFromEvent(event as EventLike);
-  const rawItems = pane?.getSelectedItems?.() ?? [];
+  const win = windowRegistry.resolveWindowFromEvent(
+    event as EventLike,
+    fallbackWin,
+  ) as Window | undefined;
+  const pane = windowRegistry.resolveZoteroPaneFromEvent(
+    event as EventLike,
+    fallbackWin,
+  );
+  let rawItems: unknown[];
+  try {
+    rawItems = pane?.getSelectedItems?.() ?? [];
+  } catch {
+    rawItems = [];
+  }
   const items = (rawItems as Zotero.Item[]).filter(
     (item) => item && !item.deleted && item.isRegularItem?.(),
   );
@@ -57,13 +97,17 @@ function getSelectedRegularItemsFromPane(
 function getSelectedCollectionFromPane(
   event: Event,
   windowRegistry: WindowRegistry,
+  fallbackWin?: WindowLike,
 ): { collection?: Zotero.Collection; win?: Window } {
-  const win = windowRegistry.resolveWindowFromEvent(event as EventLike) as
-    | Window
-    | undefined;
-  const pane = windowRegistry.resolveZoteroPaneFromEvent(event as EventLike);
-  const col = pane?.getSelectedCollection?.() as Zotero.Collection | undefined;
-  return { collection: col, win };
+  const win = windowRegistry.resolveWindowFromEvent(
+    event as EventLike,
+    fallbackWin,
+  ) as Window | undefined;
+  const pane = windowRegistry.resolveZoteroPaneFromEvent(
+    event as EventLike,
+    fallbackWin,
+  );
+  return { collection: extractSingleCollectionFromPane(pane), win };
 }
 
 /**
@@ -113,10 +157,14 @@ export class XMNoteMenuManager {
           menuType: "menuitem",
           l10nID: `${this.addonRef}-menu-sync-selected`,
           icon,
-          onCommand: async (event) => {
+          onCommand: async (event, context) => {
+            const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
+              | WindowLike
+              | undefined;
             const { items, win } = getSelectedRegularItemsFromPane(
               event,
               this.windowRegistry,
+              fallbackWin,
             );
             await this.handlers.syncSelectedItems(items, win);
           },
@@ -125,10 +173,25 @@ export class XMNoteMenuManager {
           menuType: "menuitem",
           l10nID: `${this.addonRef}-menu-sync-collection`,
           icon,
-          onCommand: async (event) => {
+          onShowing: (event, context) => {
+            const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
+              | WindowLike
+              | undefined;
+            const { collection } = getSelectedCollectionFromPane(
+              event,
+              this.windowRegistry,
+              fallbackWin,
+            );
+            context.setEnabled(Boolean(collection));
+          },
+          onCommand: async (event, context) => {
+            const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
+              | WindowLike
+              | undefined;
             const { collection, win } = getSelectedCollectionFromPane(
               event,
               this.windowRegistry,
+              fallbackWin,
             );
             if (collection) {
               await this.handlers.syncCollection(collection, win);
@@ -139,9 +202,13 @@ export class XMNoteMenuManager {
           menuType: "menuitem",
           l10nID: `${this.addonRef}-menu-retry-queue`,
           icon,
-          onCommand: async (event) => {
+          onCommand: async (event, context) => {
+            const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
+              | WindowLike
+              | undefined;
             const win = this.windowRegistry.resolveWindowFromEvent(
               event as EventLike,
+              fallbackWin,
             ) as Window | undefined;
             await this.handlers.retryOfflineQueue(win);
           },

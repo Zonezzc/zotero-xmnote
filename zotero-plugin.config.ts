@@ -33,7 +33,7 @@ export default defineConfig({
           __env__: `"${process.env.NODE_ENV}"`,
         },
         bundle: true,
-        target: "firefox140",
+        target: "firefox140", // Minimum Gecko floor: Zotero 8-10 = Fx 140 ESR, Zotero 11 = Fx 153 ESR
         outfile: `.scaffold/build/addon/content/scripts/${pkg.config.addonRef}.js`,
       },
     ],

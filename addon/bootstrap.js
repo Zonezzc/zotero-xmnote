@@ -23,9 +23,11 @@ async function startup({ resourceURI, rootURI }, _reason) {
 
   const scriptUrl = `${normalizedRoot}content/scripts/__addonRef__.js`;
   if (typeof Services.scriptloader.loadSubScriptWithOptions === "function") {
+    // Gecko 153 (Mozilla bug 1974213) requires allowUnsafeURL: true for jar:file: plugin scripts.
     Services.scriptloader.loadSubScriptWithOptions(scriptUrl, {
       target: ctx,
       ignoreCache: true,
+      allowUnsafeURL: true,
     });
   } else {
     Services.scriptloader.loadSubScript(scriptUrl, ctx);

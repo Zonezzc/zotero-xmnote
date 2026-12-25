@@ -2,7 +2,7 @@
   "name": "zotero-xmnote",
   "type": "module",
   "version": "2.0.0-beta.1",
-  "description": "Zotero XMnote v2 plugin for Zotero 8-10 and XMnote Web API v1",
+  "description": "Zotero XMnote v2 plugin for Zotero 8-11 and XMnote Web API v1",
   "config": {
     "addonName": "Zotero Xmnote Plugin",
     "addonID": "zotero-xmnote",

@@ -160,7 +160,7 @@ export interface GeckoProxyFilterCallback {
 }
 
 /**
- * Firefox 60+/140 ESR `nsIProtocolProxyFilter` 3-argument contract:
+ * Firefox 60+/140/153 ESR `nsIProtocolProxyFilter` 3-argument contract:
  * `applyFilter(aURI, aProxy, aCallback): void`.
  */
 export interface GeckoProxyFilter {

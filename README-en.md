@@ -1,10 +1,10 @@
 # Zotero XMnote Plugin (`v2.0.0-beta.1`)
 
-[![Zotero 8-10](https://img.shields.io/badge/Zotero-8--10-CC2936?style=flat-square&logo=zotero&logoColor=white)](https://www.zotero.org/)
+[![Zotero 8-11](https://img.shields.io/badge/Zotero-8--11-CC2936?style=flat-square&logo=zotero&logoColor=white)](https://www.zotero.org/)
 [![CI](https://github.com/Zonezzc/zotero-xmnote/actions/workflows/ci.yml/badge.svg)](https://github.com/Zonezzc/zotero-xmnote/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Zonezzc/zotero-xmnote?style=flat-square)](LICENSE)
 
-A ground-up rewrite targeting **Zotero 8–10** (`firefox140` bundle target) and the **XMnote Web API v1**, featuring dual-endpoint failover, per-host Gecko proxy bypass, zero-WebDAV SQLite scanning, transactional `image`/`ink` uploads, and cross-device idempotent deduplication.
+A ground-up rewrite targeting **Zotero 8–11** (`firefox140` floor target, compatible with Zotero 11 / Gecko 153 ESR) and the **XMnote Web API v1**, featuring dual-endpoint failover, per-host Gecko proxy bypass, zero-WebDAV SQLite scanning, transactional `image`/`ink` uploads, and cross-device idempotent deduplication.
 
 > **Legacy users**: `v2.0.0-beta.1` drops Zotero 7 support and removes the legacy `/send` endpoint. If you rely on Zotero 7 or `/send`, stay on **tag `v1.7.0`** (archive branch **`legacy/v1`**).
 
@@ -12,7 +12,7 @@ A ground-up rewrite targeting **Zotero 8–10** (`firefox140` bundle target) and
 
 ## Highlights
 
-- **Native Zotero 8–10 lifecycle**: Zero `zotero-plugin-toolkit` dependency. Strict app-level (`Zotero.MenuManager`, `Zotero.PreferencePanes`, Gecko proxy filter, prefs observer) vs window-level (`Map<Window, WindowController>`) separation prevents duplicate menu registrations and stale global `ZoteroPane` state.
+- **Native Zotero 8–11 lifecycle**: Zero `zotero-plugin-toolkit` dependency. Strict app-level (`Zotero.MenuManager`, `Zotero.PreferencePanes`, Gecko proxy filter, prefs observer) vs window-level (`Map<Window, WindowController>`) separation prevents duplicate menu registrations and stale global `ZoteroPane` state.
 - **Dual-endpoint failover & proxy bypass**:
   - Configurable `primaryBaseUrl`, `fallbackBaseUrl`, and masked `Access Code` (`/^[a-z0-9]{8,32}$/`), redacted as `***` across logs and errors.
   - XPCOM `nsIProtocolProxyService.registerFilter` routes only exact configured `host:port` matches directly while leaving Zotero sync and Nutstore WebDAV untouched (with `network.proxy.no_proxies_on` fallback diagnostics).
