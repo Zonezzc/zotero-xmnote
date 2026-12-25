@@ -63,7 +63,8 @@ export function extractSingleCollectionFromPane(
       const cols = pane.getSelectedCollections() ?? [];
       return cols.length === 1 ? (cols[0] as Zotero.Collection) : undefined;
     }
-    return pane.getSelectedCollection?.() as Zotero.Collection | undefined;
+    const col = pane.getSelectedCollection?.();
+    return (col || undefined) as Zotero.Collection | undefined;
   } catch {
     return undefined;
   }
@@ -174,6 +175,10 @@ export class XMNoteMenuManager {
           l10nID: `${this.addonRef}-menu-sync-collection`,
           icon,
           onShowing: (event, context) => {
+            if (context.tabType && context.tabType !== "library") {
+              context.setEnabled?.(false);
+              return;
+            }
             const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
               | WindowLike
               | undefined;
@@ -182,9 +187,12 @@ export class XMNoteMenuManager {
               this.windowRegistry,
               fallbackWin,
             );
-            context.setEnabled(Boolean(collection));
+            context.setEnabled?.(Boolean(collection));
           },
           onCommand: async (event, context) => {
+            if (context.tabType && context.tabType !== "library") {
+              return;
+            }
             const fallbackWin = context.menuElem?.ownerDocument?.defaultView as
               | WindowLike
               | undefined;

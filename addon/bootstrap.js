@@ -18,21 +18,29 @@ async function startup({ resourceURI, rootURI }, _reason) {
     ["content", "__addonRef__", `${normalizedRoot}content/`],
   ]);
 
-  const ctx = { rootURI: normalizedRoot };
-  ctx._globalThis = ctx;
+  try {
+    const ctx = { rootURI: normalizedRoot };
+    ctx._globalThis = ctx;
 
-  const scriptUrl = `${normalizedRoot}content/scripts/__addonRef__.js`;
-  if (typeof Services.scriptloader.loadSubScriptWithOptions === "function") {
-    // Gecko 153 (Mozilla bug 1974213) requires allowUnsafeURL: true for jar:file: plugin scripts.
-    Services.scriptloader.loadSubScriptWithOptions(scriptUrl, {
-      target: ctx,
-      ignoreCache: true,
-      allowUnsafeURL: true,
-    });
-  } else {
-    Services.scriptloader.loadSubScript(scriptUrl, ctx);
+    const scriptUrl = `${normalizedRoot}content/scripts/__addonRef__.js`;
+    if (typeof Services.scriptloader.loadSubScriptWithOptions === "function") {
+      // Gecko 153 (Mozilla bug 1974213) requires allowUnsafeURL: true for jar:file: plugin scripts.
+      Services.scriptloader.loadSubScriptWithOptions(scriptUrl, {
+        target: ctx,
+        ignoreCache: true,
+        allowUnsafeURL: true,
+      });
+    } else {
+      Services.scriptloader.loadSubScript(scriptUrl, ctx);
+    }
+    await Zotero.__addonInstance__.hooks.onStartup();
+  } catch (err) {
+    if (chromeHandle) {
+      chromeHandle.destruct();
+      chromeHandle = null;
+    }
+    throw err;
   }
-  await Zotero.__addonInstance__.hooks.onStartup();
 }
 
 async function onMainWindowLoad({ window }, _reason) {

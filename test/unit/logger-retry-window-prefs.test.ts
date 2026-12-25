@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { describe, it } from "node:test";
 import { RedactedLogger } from "../../src/infra/redacted-logger";
 import { RetryQueueStore } from "../../src/infra/retry-queue-store";
 import {
   extractSingleCollectionFromContext,
   extractSingleCollectionFromPane,
+  XMNoteMenuManager,
 } from "../../src/ui/menu";
 import { withTemporaryProxyBypass } from "../../src/ui/preferences-pane";
 import {
@@ -421,6 +423,14 @@ describe("Zotero 11.0 runtime compatibility", () => {
       colB,
     );
 
+    // P2-3: legacy Zotero 8/9 returning false normalizes to undefined
+    assert.equal(
+      extractSingleCollectionFromPane({
+        getSelectedCollection: () => false,
+      }),
+      undefined,
+    );
+
     // Swallows errors thrown by getSelectedCollections()
     assert.equal(
       extractSingleCollectionFromPane({
@@ -455,5 +465,200 @@ describe("Zotero 11.0 runtime compatibility", () => {
     );
     assert.match(bootstrapJs, /loadSubScriptWithOptions\s*\(/);
     assert.match(bootstrapJs, /allowUnsafeURL\s*:\s*true/);
+  });
+
+  it("P2-1: rolls back chromeHandle on loadSubScriptWithOptions and onStartup failures", async () => {
+    const raw = await fs.readFile(
+      path.resolve(process.cwd(), "addon/bootstrap.js"),
+      "utf8",
+    );
+    const code = raw
+      .replaceAll("__addonRef__", "zonezzc")
+      .replaceAll("__addonInstance__", "zonezzc");
+
+    const runScenario = async (mode: "load" | "onStartup") => {
+      let destructCalls = 0;
+      const sandbox = {
+        APP_SHUTDOWN: 2,
+        Zotero: {
+          initializationPromise: Promise.resolve(),
+          zonezzc: {
+            hooks: {
+              onStartup: async () => {
+                if (mode === "onStartup") {
+                  throw new Error("startup boom");
+                }
+              },
+              onShutdown: async () => undefined,
+            },
+          },
+        },
+        Components: {
+          classes: {
+            "@mozilla.org/addons/addon-manager-startup;1": {
+              getService: () => ({
+                registerChrome: () => ({
+                  destruct: () => {
+                    destructCalls += 1;
+                  },
+                }),
+              }),
+            },
+          },
+          interfaces: {
+            amIAddonManagerStartup: {},
+            nsIStringBundleService: {},
+            nsISupports: {},
+          },
+        },
+        Services: {
+          io: {
+            newURI: (spec: string) => ({ spec }),
+          },
+          scriptloader: {
+            loadSubScriptWithOptions: () => {
+              if (mode === "load") {
+                throw new Error("script load boom");
+              }
+            },
+            loadSubScript: () => undefined,
+          },
+        },
+        Cc: {
+          "@mozilla.org/intl/stringbundle;1": {
+            getService: () => ({
+              flushBundles: () => undefined,
+            }),
+          },
+        },
+      };
+
+      const ctx = vm.createContext(sandbox);
+      vm.runInContext(code, ctx);
+      const startup = ctx.startup as (
+        data: { rootURI: string },
+        reason: number,
+      ) => Promise<void>;
+      const shutdown = ctx.shutdown as (
+        data: Record<string, unknown>,
+        reason: number,
+      ) => Promise<void>;
+
+      await assert.rejects(
+        () => startup({ rootURI: "jar:file:///tmp/plugin.xpi!/" }, 1),
+        mode === "load" ? /script load boom/ : /startup boom/,
+      );
+      assert.equal(destructCalls, 1);
+
+      // Subsequent shutdown must not double-destruct the rolled-back handle
+      await shutdown({}, 4);
+      assert.equal(destructCalls, 1);
+    };
+
+    await runScenario("load");
+    await runScenario("onStartup");
+  });
+
+  it("P2-2: disables and no-ops Tools menu Sync Collection on non-library tabTypes", async () => {
+    const colA = { id: 1, name: "A" };
+    type CapturedMenuEntry = {
+      l10nID?: string;
+      onShowing?: (event: unknown, context: Record<string, unknown>) => void;
+      onCommand?: (
+        event: unknown,
+        context: Record<string, unknown>,
+      ) => Promise<void>;
+    };
+    type CapturedRegistration = {
+      target: string;
+      menus: CapturedMenuEntry[];
+    };
+
+    const registrations: CapturedRegistration[] = [];
+    const globalObj = globalThis as Record<string, unknown>;
+    const prevZotero = globalObj.Zotero;
+
+    globalObj.Zotero = {
+      MenuManager: {
+        registerMenu: (opts: CapturedRegistration) => {
+          registrations.push(opts);
+          return opts.target;
+        },
+        unregisterMenu: () => true,
+      },
+    };
+
+    const synced: Array<{ col: unknown; win: unknown }> = [];
+    const windowRegistry = new WindowRegistry("zonezzc-xmnote.ftl");
+    const menuManager = new XMNoteMenuManager({
+      pluginID: "zotero-xmnote",
+      addonRef: "zonezzc",
+      windowRegistry,
+      logger: new RedactedLogger({ sink: { write: () => undefined } }),
+      handlers: {
+        syncSelectedItems: async () => undefined,
+        syncCollection: async (col, win) => {
+          synced.push({ col, win });
+        },
+        retryOfflineQueue: async () => undefined,
+      },
+    });
+
+    try {
+      menuManager.register();
+      const toolsMenu = registrations.find(
+        (reg) => reg.target === "main/menubar/tools",
+      );
+      assert.ok(toolsMenu);
+      const syncCollectionItem = toolsMenu.menus.find(
+        (entry) => entry.l10nID === "zonezzc-menu-sync-collection",
+      );
+      assert.ok(syncCollectionItem?.onShowing);
+      assert.ok(syncCollectionItem?.onCommand);
+
+      const win: WindowLike = {
+        ZoteroPane: {
+          libraryView: {},
+          collectionsView: {},
+          getSelectedCollections: () => [colA],
+        },
+      };
+      const event = { target: { ownerDocument: { defaultView: win } } };
+
+      const invokeWithTabType = async (tabType?: string) => {
+        const enabledStates: boolean[] = [];
+        const ctx: Record<string, unknown> = {
+          menuElem: { ownerDocument: { defaultView: win } },
+          setEnabled: (enabled: boolean) => {
+            enabledStates.push(enabled);
+          },
+          ...(tabType !== undefined ? { tabType } : {}),
+        };
+        syncCollectionItem.onShowing!(event, ctx);
+        await syncCollectionItem.onCommand!(event, ctx);
+        return enabledStates;
+      };
+
+      assert.deepEqual(await invokeWithTabType("reader"), [false]);
+      assert.deepEqual(await invokeWithTabType("note"), [false]);
+      assert.equal(synced.length, 0);
+
+      assert.deepEqual(await invokeWithTabType("library"), [true]);
+      assert.equal(synced.length, 1);
+      assert.equal(synced[0].col, colA);
+      assert.equal(synced[0].win, win);
+
+      assert.deepEqual(await invokeWithTabType(undefined), [true]);
+      assert.equal(synced.length, 2);
+      assert.equal(synced[1].col, colA);
+      assert.equal(synced[1].win, win);
+    } finally {
+      menuManager.unregister();
+      if (prevZotero === undefined) {
+        delete globalObj.Zotero;
+      } else {
+        globalObj.Zotero = prevZotero;
+      }
+    }
   });
 });
