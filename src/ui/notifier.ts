@@ -24,8 +24,12 @@ export function showProgress(
     pw.changeHeadline(title);
     const line = new pw.ItemProgress("book", initialMessage);
     pw.show();
+    let closed = false;
     return {
       update(message: string): void {
+        if (closed) {
+          return;
+        }
         try {
           line.setText(message);
         } catch {
@@ -33,6 +37,9 @@ export function showProgress(
         }
       },
       finish(message: string, closeAfterMs = 4000): void {
+        if (closed) {
+          return;
+        }
         try {
           line.setText(message);
           line.setProgress(100);
@@ -42,6 +49,10 @@ export function showProgress(
         }
       },
       close(): void {
+        if (closed) {
+          return;
+        }
+        closed = true;
         try {
           pw.close();
         } catch {
@@ -56,6 +67,109 @@ export function showProgress(
       close: () => undefined,
     };
   }
+}
+
+export type ProgressFactory = (
+  title: string,
+  initialMessage: string,
+  addonRef: string,
+  win?: Window,
+) => ProgressHandle;
+
+export interface SyncProgressController {
+  update(message: string): void;
+  confirmWithProgress<T extends { proceed: boolean }>(
+    confirm: () => Promise<T>,
+    confirmedInitialMessage?: string,
+  ): Promise<T>;
+  finishReport(report: SyncExecutionReport): void;
+  fail(message: string, closeAfterMs?: number): void;
+  close(): void;
+}
+
+export function createSyncProgressController(options: {
+  title: string;
+  initialMessage: string;
+  addonRef: string;
+  win?: Window;
+  openProgress?: ProgressFactory;
+}): SyncProgressController {
+  const openProgress = options.openProgress ?? showProgress;
+  let active: ProgressHandle | undefined = openProgress(
+    options.title,
+    options.initialMessage,
+    options.addonRef,
+    options.win,
+  );
+
+  const closeActive = (): void => {
+    if (active) {
+      const handle = active;
+      active = undefined;
+      handle.close();
+    }
+  };
+
+  return {
+    update(message: string): void {
+      active?.update(message);
+    },
+
+    async confirmWithProgress<T extends { proceed: boolean }>(
+      confirm: () => Promise<T>,
+      confirmedInitialMessage = "Syncing to XMNote...",
+    ): Promise<T> {
+      closeActive();
+      const decision = await confirm();
+      if (decision.proceed) {
+        active = openProgress(
+          options.title,
+          confirmedInitialMessage,
+          options.addonRef,
+          options.win,
+        );
+      }
+      return decision;
+    },
+
+    finishReport(report: SyncExecutionReport): void {
+      if (report.status === "cancelled") {
+        closeActive();
+        return;
+      }
+      const summary = formatSyncReportSummary(report);
+      const closeAfterMs = report.status === "offline" ? 5000 : 4000;
+      if (!active) {
+        active = openProgress(
+          options.title,
+          summary,
+          options.addonRef,
+          options.win,
+        );
+      }
+      const handle = active;
+      active = undefined;
+      handle.finish(summary, closeAfterMs);
+    },
+
+    fail(message: string, closeAfterMs = 5000): void {
+      if (!active) {
+        active = openProgress(
+          options.title,
+          message,
+          options.addonRef,
+          options.win,
+        );
+      }
+      const handle = active;
+      active = undefined;
+      handle.finish(message, closeAfterMs);
+    },
+
+    close(): void {
+      closeActive();
+    },
+  };
 }
 
 export function showToast(

@@ -8,9 +8,8 @@ import { RetryQueueStore } from "./infra/retry-queue-store";
 import { HttpXMNoteClient, type XMNoteClient } from "./infra/xmnote-client";
 import { XMNoteMenuManager } from "./ui/menu";
 import {
-  formatSyncReportSummary,
+  createSyncProgressController,
   showLegacyMigrationNotice,
-  showProgress,
   showToast,
 } from "./ui/notifier";
 import { mountPreferencesPane } from "./ui/preferences-pane";
@@ -94,12 +93,12 @@ async function runSyncForBooks(
   }
 
   configureRuntimeFromPrefs(prefs);
-  const progress = showProgress(
-    addon.data.config.addonName,
-    `Preparing ${zoteroBooks.length} item(s)...`,
-    addon.data.config.addonRef,
+  const progress = createSyncProgressController({
+    title: addon.data.config.addonName,
+    initialMessage: `Preparing ${zoteroBooks.length} item(s)...`,
+    addonRef: addon.data.config.addonRef,
     win,
-  );
+  });
 
   try {
     const report = await executeSyncSession({
@@ -111,17 +110,17 @@ async function runSyncForBooks(
       retryQueue: addon.runtime.retryQueue,
       logger: addon.runtime.logger,
       downscaleImage: downscaleImageInZotero,
-      confirmPlan: (plan) => confirmSyncPlan(plan, win),
+      confirmPlan: (plan) =>
+        progress.confirmWithProgress(() => confirmSyncPlan(plan, win)),
       onProgress: (msg) => progress.update(msg),
     });
-    const summary = formatSyncReportSummary(report);
-    progress.finish(summary, report.status === "offline" ? 5000 : 4000);
+    progress.finishReport(report);
   } catch (error) {
     addon.runtime.logger.error("Sync session failed", error);
     const message = addon.runtime.logger.redactString(
       error instanceof Error ? error.message : String(error),
     );
-    progress.finish(`Sync failed: ${message}`, 5000);
+    progress.fail(`Sync failed: ${message}`, 5000);
   }
 }
 

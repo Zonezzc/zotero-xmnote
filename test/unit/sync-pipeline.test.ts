@@ -19,6 +19,12 @@ import { TransactionalImageUploader } from "../../src/infra/image-uploader";
 import { RedactedLogger } from "../../src/infra/redacted-logger";
 import { RetryQueueStore } from "../../src/infra/retry-queue-store";
 import type { XMNoteClient } from "../../src/infra/xmnote-client";
+import {
+  createSyncProgressController,
+  formatSyncReportSummary,
+  showProgress,
+} from "../../src/ui/notifier";
+import { confirmSyncPlan } from "../../src/ui/sync-preview-dialog";
 
 function makeInMemoryRetryQueue() {
   let content = "";
@@ -432,5 +438,576 @@ describe("Sync planner & executor end-to-end", () => {
     });
     assert.equal(backfill.status, "quota-circuit-broken");
     assert.equal(getNoteCalls, 0);
+  });
+});
+
+interface RecordedProgressWindow {
+  headline: string;
+  initialText: string;
+  texts: string[];
+  progress: number | null;
+  shown: boolean;
+  closed: boolean;
+  closeCalls: number;
+  startCloseTimerCalls: number[];
+}
+
+async function withMockZoteroUi(
+  options: {
+    onConfirm?: (
+      windows: RecordedProgressWindow[],
+      parent: unknown,
+      title: string,
+      message: string,
+    ) => boolean;
+    onConfirmCheck?: (
+      windows: RecordedProgressWindow[],
+      parent: unknown,
+      title: string,
+      message: string,
+      checkMsg: string,
+      checkState: { value: boolean },
+    ) => boolean;
+  },
+  fn: (windows: RecordedProgressWindow[]) => Promise<void>,
+): Promise<void> {
+  const globalObj = globalThis as Record<string, unknown>;
+  const prevZotero = globalObj.Zotero;
+  const prevServices = globalObj.Services;
+  const windows: RecordedProgressWindow[] = [];
+
+  class FakeProgressWindow {
+    private readonly record: RecordedProgressWindow;
+    public readonly ItemProgress: new (
+      icon: string,
+      text: string,
+    ) => {
+      setText(text: string): void;
+      setProgress(percent: number): void;
+    };
+
+    constructor(_opts?: { window?: Window; closeOnClick?: boolean }) {
+      const record: RecordedProgressWindow = {
+        headline: "",
+        initialText: "",
+        texts: [],
+        progress: null,
+        shown: false,
+        closed: false,
+        closeCalls: 0,
+        startCloseTimerCalls: [],
+      };
+      this.record = record;
+      windows.push(record);
+      this.ItemProgress = class {
+        constructor(_icon: string, text: string) {
+          record.initialText = text;
+          record.texts.push(text);
+        }
+
+        setText(text: string): void {
+          record.texts.push(text);
+        }
+
+        setProgress(percent: number): void {
+          record.progress = percent;
+        }
+      };
+    }
+
+    changeHeadline(title: string): void {
+      this.record.headline = title;
+    }
+
+    show(): boolean {
+      this.record.shown = true;
+      return true;
+    }
+
+    startCloseTimer(ms: number): void {
+      this.record.startCloseTimerCalls.push(ms);
+    }
+
+    close(): void {
+      this.record.closed = true;
+      this.record.closeCalls += 1;
+    }
+  }
+
+  globalObj.Zotero = {
+    ProgressWindow: FakeProgressWindow,
+  };
+  globalObj.Services = {
+    prompt: {
+      confirm: (parent: unknown, title: string, message: string) =>
+        options.onConfirm
+          ? options.onConfirm(windows, parent, title, message)
+          : false,
+      confirmCheck: (
+        parent: unknown,
+        title: string,
+        message: string,
+        checkMsg: string,
+        checkState: { value: boolean },
+      ) =>
+        options.onConfirmCheck
+          ? options.onConfirmCheck(
+              windows,
+              parent,
+              title,
+              message,
+              checkMsg,
+              checkState,
+            )
+          : false,
+    },
+  };
+
+  try {
+    await fn(windows);
+  } finally {
+    if (prevZotero === undefined) {
+      delete globalObj.Zotero;
+    } else {
+      globalObj.Zotero = prevZotero;
+    }
+    if (prevServices === undefined) {
+      delete globalObj.Services;
+    } else {
+      globalObj.Services = prevServices;
+    }
+  }
+}
+
+describe("ProgressWindow lifecycle around preview confirmation", () => {
+  it("closes planning ProgressWindow before Services.prompt.confirm and opens none on Cancel", async () => {
+    let writes = 0;
+    const client = {
+      getAccessAuth: async () => ({
+        endpoint: "http://primary",
+        auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+      }),
+      listAllBooks: async () => [
+        {
+          id: 10,
+          name: "Matched Book",
+          isbn: "9780306406157",
+          groupId: 1,
+          type: 1,
+        },
+      ],
+      listGroups: async () => [{ id: 1, name: "阅读" }],
+      listSources: async () => [{ id: 29, name: "Zotero" }],
+      listTags: async () => [],
+      listAllBookNotes: async () => [],
+      createNote: async () => {
+        writes += 1;
+        return { id: 99, bookId: 10 };
+      },
+    } as unknown as XMNoteClient;
+
+    await withMockZoteroUi(
+      {
+        onConfirm: (windows, _parent, title) => {
+          assert.equal(title, "XMnote Sync Preview");
+          assert.equal(windows.length, 1);
+          assert.deepEqual(windows[0].texts, [
+            "Preparing 1 item(s)...",
+            "Probing XMNote endpoints...",
+            "Loading XMNote library snapshot...",
+            'Loading existing notes for "Matched Book"...',
+          ]);
+          assert.equal(windows[0].closed, true);
+          assert.equal(windows[0].closeCalls, 1);
+          assert.deepEqual(windows[0].startCloseTimerCalls, []);
+          return false;
+        },
+      },
+      async (windows) => {
+        const progress = createSyncProgressController({
+          title: "Zotero Xmnote Plugin",
+          initialMessage: "Preparing 1 item(s)...",
+          addonRef: "zonezzc",
+        });
+
+        const report = await executeSyncSession({
+          zoteroBooks: [
+            makeBook({
+              key: "MATCH",
+              title: "Matched Book",
+              isbn: "0-306-40615-2",
+            }),
+          ],
+          client,
+          prefs: DEFAULT_PREFS,
+          mode: "batch",
+          imageProbes: {
+            checkCache: async () => null,
+            checkLocalAttachment: async () => false,
+            renderAttachmentAnnotations: async () => undefined,
+          },
+          retryQueue: makeInMemoryRetryQueue(),
+          logger: new RedactedLogger({ sink: { write: () => undefined } }),
+          confirmPlan: (plan) =>
+            progress.confirmWithProgress(() => confirmSyncPlan(plan)),
+          onProgress: (msg) => progress.update(msg),
+        });
+        progress.finishReport(report);
+
+        assert.equal(report.status, "cancelled");
+        assert.equal(writes, 0);
+        assert.equal(windows.length, 1);
+        assert.equal(windows[0].closed, true);
+        assert.equal(windows[0].closeCalls, 1);
+        assert.deepEqual(windows[0].startCloseTimerCalls, []);
+      },
+    );
+  });
+
+  it("opens a fresh ProgressWindow on Confirm, transitions to Syncing to XMNote..., and starts close timer", async () => {
+    await withMockZoteroUi(
+      {
+        onConfirm: (windows, _parent, title) => {
+          assert.equal(title, "XMnote Sync Preview");
+          assert.equal(windows.length, 1);
+          assert.equal(windows[0].closed, true);
+          assert.equal(windows[0].closeCalls, 1);
+          return true;
+        },
+      },
+      async (windows) => {
+        const client = {
+          getAccessAuth: async () => ({
+            endpoint: "http://primary",
+            auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+          }),
+          listAllBooks: async () => [
+            {
+              id: 10,
+              name: "Matched Book",
+              isbn: "9780306406157",
+              groupId: 1,
+              type: 1,
+            },
+          ],
+          listGroups: async () => [{ id: 1, name: "阅读" }],
+          listSources: async () => [{ id: 29, name: "Zotero" }],
+          listTags: async () => [],
+          listAllBookNotes: async () => [],
+          createNote: async (payload: XMNoteCreateNoteRequest) => {
+            assert.equal(windows.length, 2);
+            assert.equal(windows[1].shown, true);
+            assert.equal(windows[1].closed, false);
+            assert.equal(windows[1].initialText, "Syncing to XMNote...");
+            assert.equal(windows[1].texts.at(-1), "Syncing to XMNote...");
+            return { id: 101, bookId: payload.bookId };
+          },
+        } as unknown as XMNoteClient;
+
+        const book = makeBook({
+          key: "MATCH",
+          title: "Matched Book",
+          isbn: "0-306-40615-2",
+          attachments: [
+            {
+              id: 50,
+              key: "ATT50",
+              format: "pdf",
+              annotations: [
+                {
+                  id: 1,
+                  key: "A1",
+                  attachmentId: 50,
+                  attachmentKey: "ATT50",
+                  attachmentFormat: "pdf",
+                  type: "highlight",
+                  text: "A fresh highlight to sync.",
+                  comment: "",
+                  pageLabel: "12",
+                  displayPosition: "p.12",
+                  positionFingerprint: "pdf:11:1,2,3,4",
+                  dateAddedMs: 1700000000000,
+                  tags: [],
+                },
+              ],
+            },
+          ],
+        });
+
+        const progress = createSyncProgressController({
+          title: "Zotero Xmnote Plugin",
+          initialMessage: "Preparing 1 item(s)...",
+          addonRef: "zonezzc",
+        });
+
+        const report = await executeSyncSession({
+          zoteroBooks: [book],
+          client,
+          prefs: DEFAULT_PREFS,
+          mode: "batch",
+          imageProbes: {
+            checkCache: async () => null,
+            checkLocalAttachment: async () => false,
+            renderAttachmentAnnotations: async () => undefined,
+          },
+          retryQueue: makeInMemoryRetryQueue(),
+          logger: new RedactedLogger({ sink: { write: () => undefined } }),
+          confirmPlan: (plan) =>
+            progress.confirmWithProgress(() => confirmSyncPlan(plan)),
+          onProgress: (msg) => progress.update(msg),
+        });
+        progress.finishReport(report);
+
+        const expectedSummary = formatSyncReportSummary(report);
+        assert.equal(report.status, "completed");
+        assert.equal(report.createdNotes, 1);
+        assert.ok(expectedSummary.includes("Notes created: 1"));
+        assert.equal(windows.length, 2);
+        assert.equal(windows[0].closed, true);
+        assert.equal(windows[1].closed, false);
+        assert.equal(windows[1].texts.at(-1), expectedSummary);
+        assert.equal(windows[1].progress, 100);
+        assert.deepEqual(windows[1].startCloseTimerCalls, [4000]);
+      },
+    );
+  });
+
+  it("handles single-manual allowOnDemandDownload re-plan cleanly on the fresh ProgressWindow", async () => {
+    await withMockZoteroUi(
+      {
+        onConfirmCheck: (
+          windows,
+          _parent,
+          title,
+          _message,
+          _checkMsg,
+          checkState,
+        ) => {
+          assert.equal(title, "XMnote Sync Preview");
+          assert.equal(windows.length, 1);
+          assert.equal(windows[0].closed, true);
+          assert.equal(windows[0].closeCalls, 1);
+          checkState.value = true;
+          return true;
+        },
+      },
+      async (windows) => {
+        let downloaded = false;
+        const client = {
+          getAccessAuth: async () => ({
+            endpoint: "http://primary",
+            auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+          }),
+          listAllBooks: async () => [
+            {
+              id: 10,
+              name: "Matched Book",
+              isbn: "9780306406157",
+              groupId: 1,
+              type: 1,
+            },
+          ],
+          listGroups: async () => [{ id: 1, name: "阅读" }],
+          listSources: async () => [{ id: 29, name: "Zotero" }],
+          listTags: async () => [],
+          listAllBookNotes: async () => [],
+          createNote: async (payload: XMNoteCreateNoteRequest) => {
+            assert.equal(windows.length, 2);
+            assert.ok(
+              windows[1].texts.includes("Loading XMNote library snapshot..."),
+            );
+            assert.equal(windows[1].texts.at(-1), "Syncing to XMNote...");
+            return { id: 102, bookId: payload.bookId };
+          },
+        } as unknown as XMNoteClient;
+
+        const book = makeBook({
+          key: "MATCH",
+          title: "Matched Book",
+          isbn: "0-306-40615-2",
+          attachments: [
+            {
+              id: 50,
+              key: "ATT50",
+              format: "pdf",
+              annotations: [
+                {
+                  id: 1,
+                  key: "IMG1",
+                  attachmentId: 50,
+                  attachmentKey: "ATT50",
+                  attachmentFormat: "pdf",
+                  type: "image",
+                  text: "",
+                  comment: "",
+                  pageLabel: "5",
+                  displayPosition: "p.5",
+                  positionFingerprint: "pdf:4:1,2,3,4",
+                  dateAddedMs: 1700000000000,
+                  tags: [],
+                },
+              ],
+            },
+          ],
+        });
+
+        const progress = createSyncProgressController({
+          title: "Zotero Xmnote Plugin",
+          initialMessage: "Preparing 1 item(s)...",
+          addonRef: "zonezzc",
+        });
+
+        const report = await executeSyncSession({
+          zoteroBooks: [book],
+          client,
+          prefs: DEFAULT_PREFS,
+          mode: "single-manual",
+          imageProbes: {
+            checkCache: async () => null,
+            checkLocalAttachment: async () => false,
+            renderAttachmentAnnotations: async () => undefined,
+            downloadSingleBookAttachment: async () => {
+              downloaded = true;
+              return false;
+            },
+          },
+          retryQueue: makeInMemoryRetryQueue(),
+          logger: new RedactedLogger({ sink: { write: () => undefined } }),
+          confirmPlan: (plan) =>
+            progress.confirmWithProgress(() => confirmSyncPlan(plan)),
+          onProgress: (msg) => progress.update(msg),
+        });
+        progress.finishReport(report);
+
+        assert.equal(downloaded, true);
+        assert.equal(report.status, "completed");
+        assert.equal(report.createdPlaceholders, 1);
+        assert.equal(windows.length, 2);
+        assert.equal(windows[0].closed, true);
+        assert.equal(windows[1].texts.at(-1), formatSyncReportSummary(report));
+        assert.equal(windows[1].progress, 100);
+        assert.deepEqual(windows[1].startCloseTimerCalls, [4000]);
+      },
+    );
+  });
+
+  it("handles pre-confirmation offline, confirmation error, and idempotent showProgress.close()", async () => {
+    // 1. Dual-endpoint offline during probe
+    await withMockZoteroUi(
+      {
+        onConfirm: () => {
+          throw new Error("confirmSyncPlan must not run when offline");
+        },
+      },
+      async (windows) => {
+        const client = {
+          getAccessAuth: async () => {
+            throw new DualEndpointOfflineError(["http://a", "http://b"], []);
+          },
+        } as unknown as XMNoteClient;
+
+        const progress = createSyncProgressController({
+          title: "Zotero Xmnote Plugin",
+          initialMessage: "Preparing 1 item(s)...",
+          addonRef: "zonezzc",
+        });
+        const report = await executeSyncSession({
+          zoteroBooks: [makeBook({ key: "OFFLINE1" })],
+          client,
+          prefs: DEFAULT_PREFS,
+          mode: "batch",
+          imageProbes: {
+            checkCache: async () => null,
+            checkLocalAttachment: async () => false,
+            renderAttachmentAnnotations: async () => undefined,
+          },
+          retryQueue: makeInMemoryRetryQueue(),
+          logger: new RedactedLogger({ sink: { write: () => undefined } }),
+          confirmPlan: (plan) =>
+            progress.confirmWithProgress(() => confirmSyncPlan(plan)),
+          onProgress: (msg) => progress.update(msg),
+        });
+        progress.finishReport(report);
+
+        assert.equal(report.status, "offline");
+        assert.equal(windows.length, 1);
+        assert.equal(windows[0].closed, false);
+        assert.equal(windows[0].texts.at(-1), formatSyncReportSummary(report));
+        assert.equal(windows[0].progress, 100);
+        assert.deepEqual(windows[0].startCloseTimerCalls, [5000]);
+      },
+    );
+
+    // 2. Error thrown inside confirmSyncPlan (after planning window closed)
+    await withMockZoteroUi(
+      {
+        onConfirm: () => {
+          throw new Error("prompt boom");
+        },
+      },
+      async (windows) => {
+        const client = {
+          getAccessAuth: async () => ({
+            endpoint: "http://primary",
+            auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+          }),
+          listAllBooks: async () => [],
+          listGroups: async () => [{ id: 1, name: "阅读" }],
+          listSources: async () => [{ id: 29, name: "Zotero" }],
+          listTags: async () => [],
+        } as unknown as XMNoteClient;
+
+        const progress = createSyncProgressController({
+          title: "Zotero Xmnote Plugin",
+          initialMessage: "Preparing 1 item(s)...",
+          addonRef: "zonezzc",
+        });
+        try {
+          await executeSyncSession({
+            zoteroBooks: [makeBook({ key: "ERR1" })],
+            client,
+            prefs: DEFAULT_PREFS,
+            mode: "batch",
+            imageProbes: {
+              checkCache: async () => null,
+              checkLocalAttachment: async () => false,
+              renderAttachmentAnnotations: async () => undefined,
+            },
+            retryQueue: makeInMemoryRetryQueue(),
+            logger: new RedactedLogger({ sink: { write: () => undefined } }),
+            confirmPlan: (plan) =>
+              progress.confirmWithProgress(() => confirmSyncPlan(plan)),
+            onProgress: (msg) => progress.update(msg),
+          });
+          assert.fail("Expected prompt boom");
+        } catch (error) {
+          progress.fail(
+            `Sync failed: ${error instanceof Error ? error.message : String(error)}`,
+            5000,
+          );
+        }
+
+        assert.equal(windows.length, 2);
+        assert.equal(windows[0].closed, true);
+        assert.equal(windows[1].texts.at(-1), "Sync failed: prompt boom");
+        assert.equal(windows[1].progress, 100);
+        assert.deepEqual(windows[1].startCloseTimerCalls, [5000]);
+      },
+    );
+
+    // 3. Idempotent showProgress.close() and no-op update/finish after close
+    await withMockZoteroUi({}, async (windows) => {
+      const handle = showProgress("Title", "Initial", "zonezzc");
+      handle.close();
+      handle.close();
+      handle.update("After close");
+      handle.finish("Finish after close", 3000);
+
+      assert.equal(windows.length, 1);
+      assert.equal(windows[0].closeCalls, 1);
+      assert.deepEqual(windows[0].texts, ["Initial"]);
+      assert.equal(windows[0].progress, null);
+      assert.deepEqual(windows[0].startCloseTimerCalls, []);
+    });
   });
 });

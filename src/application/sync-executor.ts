@@ -195,6 +195,7 @@ export async function executeSyncSession(
 
   report.ambiguousBooks = plan.ambiguousBooks.length;
   report.skippedDuplicates = plan.notesSkippedDuplicate.length;
+  input.onProgress?.("Syncing to XMNote...");
 
   // Step 4: Execute plan with batch-scoped image upload circuit-breaker
   const uploader = new TransactionalImageUploader({
