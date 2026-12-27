@@ -1,3 +1,4 @@
+import { bookHasGroupId, normalizeRemoteBook } from "../domain/book-groups";
 import { BusinessCodeError, ValidationError } from "../domain/errors";
 import {
   extractRemoteImageUrls,
@@ -147,7 +148,11 @@ export class HttpXMNoteClient implements XMNoteClient {
       method: "GET",
       path: `/api/v1/books?${params.toString()}`,
     });
-    return unwrapListPayload<XMNoteBook>(raw, page, pageSize);
+    const pageResult = unwrapListPayload<XMNoteBook>(raw, page, pageSize);
+    return {
+      ...pageResult,
+      items: pageResult.items.map(normalizeRemoteBook),
+    };
   }
 
   public async listAllBooks(pageSize = 200): Promise<XMNoteBook[]> {
@@ -163,16 +168,17 @@ export class HttpXMNoteClient implements XMNoteClient {
   }
 
   public async getBook(bookId: number): Promise<XMNoteBook> {
-    return this.failover.requestJson<XMNoteBook>({
+    const book = await this.failover.requestJson<XMNoteBook>({
       method: "GET",
       path: `/api/v1/books/${bookId}`,
     });
+    return normalizeRemoteBook(book);
   }
 
   public async createBook(
     payload: XMNoteCreateBookRequest,
   ): Promise<XMNoteBook> {
-    return this.failover.requestJson<XMNoteBook>({
+    const book = await this.failover.requestJson<XMNoteBook>({
       method: "POST",
       path: "/api/v1/books",
       body: JSON.stringify(payload),
@@ -189,28 +195,30 @@ export class HttpXMNoteClient implements XMNoteClient {
         );
         const candidates = unwrapListPayload<XMNoteBook>(raw, 1, 50).items;
         const targetTitle = normalizeTitle(payload.name);
-        return candidates.find((book) => {
-          if (payload.isbn && isbnsMatch(payload.isbn, book.isbn)) {
+        const found = candidates.find((candidate) => {
+          if (payload.isbn && isbnsMatch(payload.isbn, candidate.isbn)) {
             return true;
           }
-          return normalizeTitle(book.name) === targetTitle;
+          return normalizeTitle(candidate.name) === targetTitle;
         });
+        return found ? normalizeRemoteBook(found) : undefined;
       },
     });
+    return normalizeRemoteBook(book);
   }
 
   public async patchBook(
     bookId: number,
     payload: XMNotePatchBookRequest,
   ): Promise<XMNoteBook> {
-    return this.failover.requestJson<XMNoteBook>({
+    const book = await this.failover.requestJson<XMNoteBook>({
       method: "PATCH",
       path: `/api/v1/books/${bookId}`,
       body: JSON.stringify(payload),
       operationName: `patchBook:${bookId}`,
       reconcileAfterWriteFailure: async (readFromFallback) => {
-        const latest = await readFromFallback<XMNoteBook>(
-          `/api/v1/books/${bookId}`,
+        const latest = normalizeRemoteBook(
+          await readFromFallback<XMNoteBook>(`/api/v1/books/${bookId}`),
         );
         const typeMatches =
           payload.type === undefined || latest.type === payload.type;
@@ -226,6 +234,7 @@ export class HttpXMNoteClient implements XMNoteClient {
         return undefined;
       },
     });
+    return normalizeRemoteBook(book);
   }
 
   public async batchUpdateBooks(
@@ -249,10 +258,10 @@ export class HttpXMNoteClient implements XMNoteClient {
       operationName: "batchMoveBooksToGroup",
       reconcileAfterWriteFailure: async (readFromFallback) => {
         for (const id of payload.ids) {
-          const book = await readFromFallback<XMNoteBook>(
-            `/api/v1/books/${id}`,
+          const book = normalizeRemoteBook(
+            await readFromFallback<XMNoteBook>(`/api/v1/books/${id}`),
           );
-          if (book.groupId !== payload.targetGroupId) {
+          if (!bookHasGroupId(book, payload.targetGroupId)) {
             return undefined;
           }
         }

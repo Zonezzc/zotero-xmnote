@@ -581,4 +581,163 @@ describe("HttpXMNoteClient zero-delete & safe placeholder backfill", () => {
     });
     assert.equal(missingChannelWrite.afterSend, true);
   });
+
+  it("normalizes groups[] DTOs across listBooksPage, listAllBooks, getBook, createBook, and patchBook", async () => {
+    const rawBook = {
+      id: 3,
+      name: "实体书",
+      groupId: null,
+      groupIds: null,
+      groups: [{ id: 2, name: "历史/实体藏书" }],
+      sourceId: 1,
+      type: 0,
+      readStatus: 3,
+    };
+    const client = new HttpXMNoteClient(
+      makeController({
+        async send(opts) {
+          if (opts.url.includes("/api/v1/books?")) {
+            return {
+              status: 200,
+              text: JSON.stringify({
+                code: 200,
+                data: { list: [rawBook], total: 1, hasMore: false },
+                msg: "ok",
+              }),
+            };
+          }
+          return {
+            status: 200,
+            text: JSON.stringify({ code: 200, data: rawBook, msg: "ok" }),
+          };
+        },
+      }),
+    );
+
+    const assertNormalized = (book: {
+      groups?: ReadonlyArray<{ id: number; name?: string }>;
+      groupId?: number | null;
+      groupName?: string;
+    }) => {
+      assert.deepEqual(book.groups, [{ id: 2, name: "历史/实体藏书" }]);
+      assert.equal(book.groupId, 2);
+      assert.equal(book.groupName, "历史/实体藏书");
+    };
+
+    const page = await client.listBooksPage(1, 10);
+    assertNormalized(page.items[0]);
+
+    const all = await client.listAllBooks(10);
+    assertNormalized(all[0]);
+
+    assertNormalized(await client.getBook(3));
+    assertNormalized(await client.createBook({ name: "实体书", type: 0 }));
+    assertNormalized(await client.patchBook(3, { type: 0 }));
+  });
+
+  it("batchMoveBooksToGroup reconciles against groups[] when groupId is null", async () => {
+    for (const fallbackGroups of [
+      [{ id: 1, name: "阅读" }],
+      [
+        { id: 3, name: "待评估/种草池" },
+        { id: 1, name: "阅读" },
+      ],
+    ]) {
+      const calls: string[] = [];
+      const client = new HttpXMNoteClient(
+        makeController({
+          async send(opts) {
+            calls.push(`${opts.method} ${opts.url}`);
+            if (opts.endpoint === PRIMARY && opts.method === "POST") {
+              throw new TransportError(
+                "request_timeout",
+                PRIMARY,
+                "timeout after dispatch",
+                { afterSend: true },
+              );
+            }
+            return {
+              status: 200,
+              text: JSON.stringify({
+                code: 200,
+                data: {
+                  id: 270,
+                  name: "Book",
+                  groupId: null,
+                  groupIds: null,
+                  groups: fallbackGroups,
+                },
+                msg: "ok",
+              }),
+            };
+          },
+        }),
+      );
+
+      const res = await client.batchMoveBooksToGroup({
+        ids: [270],
+        targetGroupId: 1,
+        sourceGroupId: 3,
+      });
+      assert.deepEqual(res, { reconciled: true });
+      assert.deepEqual(calls, [
+        `POST ${PRIMARY}/api/v1/books/batch-move-to-group`,
+        `GET ${FALLBACK}/api/v1/books/270`,
+      ]);
+    }
+
+    // Target group absent in fallback GET -> replay POST once on fallback
+    const replayCalls: string[] = [];
+    const replayClient = new HttpXMNoteClient(
+      makeController({
+        async send(opts) {
+          replayCalls.push(`${opts.method} ${opts.url}`);
+          if (opts.endpoint === PRIMARY && opts.method === "POST") {
+            throw new TransportError(
+              "request_timeout",
+              PRIMARY,
+              "timeout after dispatch",
+              { afterSend: true },
+            );
+          }
+          if (opts.method === "GET") {
+            return {
+              status: 200,
+              text: JSON.stringify({
+                code: 200,
+                data: {
+                  id: 270,
+                  name: "Book",
+                  groupId: null,
+                  groupIds: null,
+                  groups: [{ id: 3, name: "待评估/种草池" }],
+                },
+                msg: "ok",
+              }),
+            };
+          }
+          return {
+            status: 200,
+            text: JSON.stringify({
+              code: 200,
+              data: { moved: 1 },
+              msg: "ok",
+            }),
+          };
+        },
+      }),
+    );
+
+    const replayRes = await replayClient.batchMoveBooksToGroup({
+      ids: [270],
+      targetGroupId: 1,
+      sourceGroupId: 3,
+    });
+    assert.deepEqual(replayRes, { moved: 1 });
+    assert.deepEqual(replayCalls, [
+      `POST ${PRIMARY}/api/v1/books/batch-move-to-group`,
+      `GET ${FALLBACK}/api/v1/books/270`,
+      `POST ${FALLBACK}/api/v1/books/batch-move-to-group`,
+    ]);
+  });
 });

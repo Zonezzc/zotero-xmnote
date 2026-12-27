@@ -1,4 +1,4 @@
-import { DualEndpointOfflineError } from "../domain/errors";
+import { BusinessCodeError, DualEndpointOfflineError } from "../domain/errors";
 import {
   formatPendingImagePlaceholder,
   type ImageSourceProbes,
@@ -9,6 +9,7 @@ import type {
   SyncExecutionReport,
   SyncMode,
   SyncPlan,
+  XMNoteBatchMoveBooksRequest,
   XMNotePluginPrefs,
   ZoteroAnnotationType,
   ZoteroBookRecord,
@@ -83,6 +84,7 @@ export async function executeSyncSession(
     ambiguousBooks: 0,
     queuedOfflineKeys: [],
     imageQuotaCircuitBroken: false,
+    warnings: [],
     errors: [],
   };
 
@@ -241,11 +243,37 @@ export async function executeSyncSession(
           await client.patchBook(targetBookId, bookPlan.patchPayload);
         }
         if (bookPlan.moveToGroup) {
-          await client.batchMoveBooksToGroup({
+          const movePayload: XMNoteBatchMoveBooksRequest = {
             ids: [targetBookId],
             targetGroupId: bookPlan.moveToGroup.targetGroupId,
-            sourceGroupId: bookPlan.moveToGroup.sourceGroupId,
-          });
+          };
+          if (bookPlan.moveToGroup.sourceGroupId !== undefined) {
+            movePayload.sourceGroupId = bookPlan.moveToGroup.sourceGroupId;
+          }
+          try {
+            await client.batchMoveBooksToGroup(movePayload);
+          } catch (error) {
+            if (
+              error instanceof BusinessCodeError &&
+              error.businessCode === 50001
+            ) {
+              const warning = `Group move skipped for "${bookPlan.zoteroBook.title || itemKey}" (bookId=${targetBookId}, targetGroupId=${bookPlan.moveToGroup.targetGroupId}): XMNote server returned 50001`;
+              report.warnings.push(warning);
+              logger.warn(
+                "XMNote server rejected group move with 50001; continuing note sync",
+                {
+                  itemKey,
+                  bookId: targetBookId,
+                  targetGroupId: bookPlan.moveToGroup.targetGroupId,
+                  sourceGroupId: bookPlan.moveToGroup.sourceGroupId,
+                  businessCode: error.businessCode,
+                  businessMessage: error.businessMessage,
+                },
+              );
+            } else {
+              throw error;
+            }
+          }
         }
         report.promotedBooks += 1;
       }

@@ -214,6 +214,9 @@ export function formatSyncReportSummary(report: SyncExecutionReport): string {
   if (report.imageQuotaCircuitBroken) {
     parts.push("Image uploads degraded (40007)");
   }
+  if (report.warnings.length > 0) {
+    parts.push(`Warnings: ${report.warnings.length}`);
+  }
   if (report.errors.length > 0) {
     parts.push(`Errors: ${report.errors.length}`);
   }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { normalizeRemoteBook } from "../../src/domain/book-groups";
 import { matchBook } from "../../src/domain/book-matcher";
 import {
   DEFAULT_PREFS,
@@ -180,5 +181,221 @@ describe("Promotion policy & physical library protection", () => {
     });
     assert.equal(mapped.action, "create-book");
     assert.equal(mapped.createPayload?.groupId, 9);
+  });
+
+  it("classifies real XMNote physical DTO with groupId: null and groups[] as append-physical", () => {
+    const snapshot = makeSnapshot();
+    const rawRemote = {
+      id: 3,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groupIds: null,
+      groups: [{ id: 2, name: "历史/实体藏书" }],
+      sourceId: 1,
+      type: 0 as const,
+      readStatus: 3 as const,
+    };
+    const normalized = normalizeRemoteBook(rawRemote);
+    assert.deepEqual(normalized.groups, [{ id: 2, name: "历史/实体藏书" }]);
+    assert.equal(normalized.groupId, 2);
+    assert.equal(normalized.groupName, "历史/实体藏书");
+
+    const book = makeBook();
+    for (const candidate of [normalized, rawRemote]) {
+      const match = matchBook(book, [candidate]);
+      const decision = resolveBookAction({
+        zoteroBook: book,
+        match,
+        snapshot,
+        prefs: DEFAULT_PREFS,
+      });
+      assert.equal(decision.action, "append-physical");
+      assert.equal(decision.patchPayload, undefined);
+      assert.equal(decision.moveToGroup, undefined);
+      assert.equal(decision.remoteBook?.id, 3);
+    }
+  });
+
+  it("promotes real XMNote wishlist DTO with groupId: null and groups[] using sourceGroupId", () => {
+    const snapshot = makeSnapshot();
+    const remote = normalizeRemoteBook({
+      id: 270,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groupIds: null,
+      groups: [{ id: 3, name: "待评估/种草池" }],
+      sourceId: 30,
+      type: 0 as const,
+      readStatus: 1 as const,
+    });
+    const book = makeBook();
+    const match = matchBook(book, [remote]);
+    const decision = resolveBookAction({
+      zoteroBook: book,
+      match,
+      snapshot,
+      prefs: DEFAULT_PREFS,
+      nowMs: 1700000000000,
+    });
+
+    assert.equal(decision.action, "promote-wishlist");
+    assert.equal(decision.patchPayload?.type, 1);
+    assert.equal(decision.patchPayload?.readStatus, 2);
+    assert.equal(decision.patchPayload?.sourceId, 29);
+    assert.deepEqual(decision.moveToGroup, {
+      targetGroupId: 1,
+      sourceGroupId: 3,
+    });
+  });
+
+  it("promotes wishlist matched solely by groups[] even with non-wishlist sourceId", () => {
+    const snapshot = makeSnapshot();
+    const remote = normalizeRemoteBook({
+      id: 271,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groupIds: null,
+      groups: [{ id: 3, name: "待评估/种草池" }],
+      sourceId: 1,
+      type: 0 as const,
+      readStatus: 1 as const,
+    });
+    const book = makeBook();
+    const match = matchBook(book, [remote]);
+    const decision = resolveBookAction({
+      zoteroBook: book,
+      match,
+      snapshot,
+      prefs: DEFAULT_PREFS,
+      nowMs: 1700000000000,
+    });
+
+    assert.equal(decision.action, "promote-wishlist");
+    assert.equal(decision.patchPayload?.type, 1);
+    assert.equal(decision.patchPayload?.readStatus, 2);
+    assert.equal(decision.patchPayload?.sourceId, 29);
+    assert.deepEqual(decision.moveToGroup, {
+      targetGroupId: 1,
+      sourceGroupId: 3,
+    });
+  });
+
+  it("gives protected physical group strict precedence over wishlist group and source in multi-group books", () => {
+    const snapshot = makeSnapshot();
+    const book = makeBook();
+
+    const withNames = {
+      id: 272,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groupIds: null,
+      groups: [
+        { id: 3, name: "待评估/种草池" },
+        { id: 2, name: "历史/实体藏书" },
+      ],
+      sourceId: 30,
+      type: 0 as const,
+      readStatus: 1 as const,
+    };
+    const withIdOnlyLookup = {
+      ...withNames,
+      id: 273,
+      groups: [{ id: 3, name: "待评估/种草池" }, { id: 2 }],
+    };
+
+    for (const remote of [withNames, withIdOnlyLookup]) {
+      const match = matchBook(book, [remote]);
+      const decision = resolveBookAction({
+        zoteroBook: book,
+        match,
+        snapshot,
+        prefs: DEFAULT_PREFS,
+      });
+      assert.equal(decision.action, "append-physical");
+      assert.equal(decision.patchPayload, undefined);
+      assert.equal(decision.moveToGroup, undefined);
+    }
+  });
+
+  it("skips moveToGroup when target reading group is in groups[] and omits sourceGroupId for ungrouped wishlist", () => {
+    const snapshot = makeSnapshot();
+    const book = makeBook();
+
+    const alreadyReading = normalizeRemoteBook({
+      id: 274,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groups: [{ id: 1, name: "阅读" }],
+      sourceId: 30,
+      type: 0 as const,
+      readStatus: 1 as const,
+    });
+    const decisionSingle = resolveBookAction({
+      zoteroBook: book,
+      match: matchBook(book, [alreadyReading]),
+      snapshot,
+      prefs: DEFAULT_PREFS,
+      nowMs: 1700000000000,
+    });
+    assert.equal(decisionSingle.action, "promote-wishlist");
+    assert.equal(decisionSingle.patchPayload?.type, 1);
+    assert.equal(decisionSingle.patchPayload?.sourceId, 29);
+    assert.equal(decisionSingle.moveToGroup, undefined);
+
+    const alreadyReadingMulti = normalizeRemoteBook({
+      id: 275,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groups: [
+        { id: 9, name: "技术专架" },
+        { id: 1, name: "阅读" },
+      ],
+      sourceId: 30,
+      type: 0 as const,
+      readStatus: 1 as const,
+    });
+    const decisionMulti = resolveBookAction({
+      zoteroBook: book,
+      match: matchBook(book, [alreadyReadingMulti]),
+      snapshot,
+      prefs: DEFAULT_PREFS,
+      nowMs: 1700000000000,
+    });
+    assert.equal(decisionMulti.action, "promote-wishlist");
+    assert.equal(decisionMulti.patchPayload?.type, 1);
+    assert.equal(decisionMulti.moveToGroup, undefined);
+
+    const ungroupedWishlist = normalizeRemoteBook({
+      id: 276,
+      name: "测试书籍",
+      isbn: "9787111213826",
+      groupId: null,
+      groups: [],
+      sourceId: 30,
+      type: 0 as const,
+      readStatus: 1 as const,
+    });
+    const decisionUngrouped = resolveBookAction({
+      zoteroBook: book,
+      match: matchBook(book, [ungroupedWishlist]),
+      snapshot,
+      prefs: DEFAULT_PREFS,
+      nowMs: 1700000000000,
+    });
+    assert.equal(decisionUngrouped.action, "promote-wishlist");
+    assert.deepEqual(decisionUngrouped.moveToGroup, { targetGroupId: 1 });
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(
+        decisionUngrouped.moveToGroup,
+        "sourceGroupId",
+      ),
+      false,
+    );
   });
 });

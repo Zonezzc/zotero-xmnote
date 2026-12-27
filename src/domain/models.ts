@@ -52,6 +52,11 @@ export interface XMNoteChapter {
   [key: string]: unknown;
 }
 
+export interface XMNoteBookGroupRef {
+  id: number;
+  name?: string;
+}
+
 export interface XMNoteBook {
   id: number;
   name: string;
@@ -74,8 +79,9 @@ export interface XMNoteBook {
   totalPosition?: number;
   totalPagination?: number;
   wordCount?: number;
-  groupId?: number;
+  groupId?: number | null;
   groupName?: string;
+  groups?: ReadonlyArray<XMNoteBookGroupRef>;
   tagIds?: number[];
   purchaseDate?: string;
   price?: number;
@@ -429,5 +435,6 @@ export interface SyncExecutionReport {
   ambiguousBooks: number;
   queuedOfflineKeys: string[];
   imageQuotaCircuitBroken: boolean;
+  warnings: string[];
   errors: SyncExecutionError[];
 }

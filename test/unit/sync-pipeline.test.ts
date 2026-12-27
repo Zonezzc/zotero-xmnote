@@ -6,6 +6,7 @@ import { buildSyncPlan } from "../../src/application/sync-planner";
 import {
   BusinessCodeError,
   DualEndpointOfflineError,
+  TransportError,
 } from "../../src/domain/errors";
 import { PLACEHOLDER_MARKER } from "../../src/domain/image-policy";
 import {
@@ -438,6 +439,262 @@ describe("Sync planner & executor end-to-end", () => {
     });
     assert.equal(backfill.status, "quota-circuit-broken");
     assert.equal(getNoteCalls, 0);
+  });
+
+  it("degrades gracefully on BusinessCodeError 50001 during wishlist group move and still syncs all notes", async () => {
+    const warnings: string[] = [];
+    const createdNotes: XMNoteCreateNoteRequest[] = [];
+    let patched: Record<string, unknown> | null = null;
+    let movePayload: Record<string, unknown> | null = null;
+
+    const client = {
+      getAccessAuth: async () => ({
+        endpoint: "http://primary",
+        auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+      }),
+      listAllBooks: async () => [
+        {
+          id: 270,
+          name: "种草书50001",
+          isbn: "9787111213826",
+          groupId: null,
+          groupIds: null,
+          groups: [{ id: 3, name: "待评估/种草池" }],
+          sourceId: 30,
+          type: 0,
+          readStatus: 1,
+        },
+      ],
+      listGroups: async () => [
+        { id: 1, name: "阅读" },
+        { id: 3, name: "待评估/种草池" },
+      ],
+      listSources: async () => [
+        { id: 29, name: "Zotero" },
+        { id: 30, name: "未拥有/种草" },
+      ],
+      listTags: async () => [],
+      listAllBookNotes: async () => [],
+      patchBook: async (_id: number, payload: Record<string, unknown>) => {
+        patched = payload;
+        return { id: 270, name: "种草书50001" };
+      },
+      batchMoveBooksToGroup: async (payload: Record<string, unknown>) => {
+        movePayload = payload;
+        throw new BusinessCodeError(
+          50001,
+          "服务器内部错误",
+          200,
+          "http://primary",
+        );
+      },
+      createNote: async (payload: XMNoteCreateNoteRequest) => {
+        createdNotes.push(payload);
+        return { id: 900 + createdNotes.length, bookId: payload.bookId };
+      },
+    } as unknown as XMNoteClient;
+
+    const book = makeBook({
+      key: "WISH50001",
+      title: "种草书50001",
+      isbn: "978-7-111-21382-6",
+      attachments: [
+        {
+          id: 60,
+          key: "ATT60",
+          format: "pdf",
+          annotations: [
+            {
+              id: 1,
+              key: "H1",
+              attachmentId: 60,
+              attachmentKey: "ATT60",
+              attachmentFormat: "pdf",
+              type: "highlight",
+              text: "First highlight text.",
+              comment: "",
+              pageLabel: "1",
+              displayPosition: "p.1",
+              positionFingerprint: "pdf:0:1,2,3,4",
+              dateAddedMs: 1700000000000,
+              tags: [],
+            },
+            {
+              id: 2,
+              key: "H2",
+              attachmentId: 60,
+              attachmentKey: "ATT60",
+              attachmentFormat: "pdf",
+              type: "highlight",
+              text: "Second highlight text.",
+              comment: "",
+              pageLabel: "2",
+              displayPosition: "p.2",
+              positionFingerprint: "pdf:1:1,2,3,4",
+              dateAddedMs: 1700000005000,
+              tags: [],
+            },
+          ],
+        },
+      ],
+    });
+
+    const report = await executeSyncSession({
+      zoteroBooks: [book],
+      client,
+      prefs: DEFAULT_PREFS,
+      mode: "batch",
+      imageProbes: {
+        checkCache: async () => null,
+        checkLocalAttachment: async () => false,
+        renderAttachmentAnnotations: async () => undefined,
+      },
+      retryQueue: makeInMemoryRetryQueue(),
+      logger: new RedactedLogger({
+        sink: {
+          write: (level, line) => {
+            if (level === "warn") {
+              warnings.push(line);
+            }
+          },
+        },
+      }),
+    });
+
+    assert.equal(patched?.["type"], 1);
+    assert.equal(patched?.["sourceId"], 29);
+    assert.equal(patched?.["readStatus"], 2);
+    assert.equal(patched?.["groupId"], undefined);
+    assert.deepEqual(movePayload, {
+      ids: [270],
+      targetGroupId: 1,
+      sourceGroupId: 3,
+    });
+    assert.ok(
+      warnings.some((line) => line.includes("50001")),
+      "expected WARN log for 50001 group move rejection",
+    );
+    assert.equal(report.status, "completed");
+    assert.equal(report.promotedBooks, 1);
+    assert.equal(report.createdNotes, 2);
+    assert.equal(report.warnings.length, 1);
+    assert.equal(report.errors.length, 0);
+    assert.deepEqual(
+      createdNotes.map((n) => n.bookId),
+      [270, 270],
+    );
+    const summary = formatSyncReportSummary(report);
+    assert.ok(summary.includes("Warnings: 1"));
+    assert.ok(summary.includes("Notes created: 2"));
+  });
+
+  it("does NOT swallow 40005 or TransportError thrown by batchMoveBooksToGroup", async () => {
+    for (const testCase of [
+      {
+        error: new BusinessCodeError(
+          40005,
+          "unauthorized",
+          200,
+          "http://primary",
+        ),
+        expectedCode: 40005,
+      },
+      {
+        error: new TransportError("network_reset", "http://primary", "reset"),
+        expectedCode: undefined,
+      },
+    ]) {
+      let createdNotes = 0;
+      const client = {
+        getAccessAuth: async () => ({
+          endpoint: "http://primary",
+          auth: { enabled: true, headerName: "X-XMNote-Access-Code" },
+        }),
+        listAllBooks: async () => [
+          {
+            id: 270,
+            name: "种草书错误测试",
+            isbn: "9787111213826",
+            groupId: null,
+            groupIds: null,
+            groups: [{ id: 3, name: "待评估/种草池" }],
+            sourceId: 30,
+            type: 0,
+            readStatus: 1,
+          },
+        ],
+        listGroups: async () => [
+          { id: 1, name: "阅读" },
+          { id: 3, name: "待评估/种草池" },
+        ],
+        listSources: async () => [
+          { id: 29, name: "Zotero" },
+          { id: 30, name: "未拥有/种草" },
+        ],
+        listTags: async () => [],
+        listAllBookNotes: async () => [],
+        patchBook: async () => ({ id: 270, name: "种草书错误测试" }),
+        batchMoveBooksToGroup: async () => {
+          throw testCase.error;
+        },
+        createNote: async () => {
+          createdNotes += 1;
+          return { id: 950, bookId: 270 };
+        },
+      } as unknown as XMNoteClient;
+
+      const book = makeBook({
+        key: "WISHERR",
+        title: "种草书错误测试",
+        isbn: "978-7-111-21382-6",
+        attachments: [
+          {
+            id: 61,
+            key: "ATT61",
+            format: "pdf",
+            annotations: [
+              {
+                id: 1,
+                key: "H1",
+                attachmentId: 61,
+                attachmentKey: "ATT61",
+                attachmentFormat: "pdf",
+                type: "highlight",
+                text: "Should not be created on fatal move failure.",
+                comment: "",
+                pageLabel: "1",
+                displayPosition: "p.1",
+                positionFingerprint: "pdf:0:1,2,3,4",
+                dateAddedMs: 1700000000000,
+                tags: [],
+              },
+            ],
+          },
+        ],
+      });
+
+      const report = await executeSyncSession({
+        zoteroBooks: [book],
+        client,
+        prefs: DEFAULT_PREFS,
+        mode: "batch",
+        imageProbes: {
+          checkCache: async () => null,
+          checkLocalAttachment: async () => false,
+          renderAttachmentAnnotations: async () => undefined,
+        },
+        retryQueue: makeInMemoryRetryQueue(),
+        logger: new RedactedLogger({ sink: { write: () => undefined } }),
+      });
+
+      assert.equal(report.status, "partial");
+      assert.equal(report.promotedBooks, 0);
+      assert.equal(report.createdNotes, 0);
+      assert.equal(createdNotes, 0);
+      assert.equal(report.warnings.length, 0);
+      assert.equal(report.errors.length, 1);
+      assert.equal(report.errors[0]?.code, testCase.expectedCode);
+    }
   });
 });
 

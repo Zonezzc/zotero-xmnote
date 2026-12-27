@@ -1,3 +1,4 @@
+import { bookHasGroupId, extractBookGroups } from "./book-groups";
 import type { BookMatchResult } from "./book-matcher";
 import { formatIsbnForApi } from "./isbn";
 import type {
@@ -42,6 +43,57 @@ function isEmptyValue(value: unknown): boolean {
   return false;
 }
 
+interface BookGroupEntry {
+  id?: number;
+  names: string[];
+}
+
+function toPositiveGroupId(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function resolveBookGroupEntries(
+  book: XMNoteBook,
+  snapshot: ServerSnapshot,
+): BookGroupEntry[] {
+  const groupNameById = new Map<number, string>();
+  for (const group of snapshot.groups) {
+    const normalized = normalizeLabel(group.name);
+    if (normalized) {
+      groupNameById.set(group.id, normalized);
+    }
+  }
+
+  const entries: BookGroupEntry[] = [];
+  for (const ref of extractBookGroups(book)) {
+    const names: string[] = [];
+    const refName = normalizeLabel(ref.name);
+    if (refName) {
+      names.push(refName);
+    }
+    const snapshotName = groupNameById.get(ref.id);
+    if (snapshotName && !names.includes(snapshotName)) {
+      names.push(snapshotName);
+    }
+    entries.push({ id: ref.id, names });
+  }
+
+  const scalarName = normalizeLabel(book.groupName);
+  if (
+    scalarName &&
+    !entries.some((entry) => entry.names.includes(scalarName))
+  ) {
+    entries.push({
+      id: toPositiveGroupId(book.groupId),
+      names: [scalarName],
+    });
+  }
+
+  return entries;
+}
+
 export function resolveGroupName(
   book: XMNoteBook,
   snapshot: ServerSnapshot,
@@ -49,8 +101,14 @@ export function resolveGroupName(
   if (book.groupName && book.groupName.trim()) {
     return book.groupName;
   }
-  if (book.groupId !== undefined) {
-    return snapshot.groups.find((group) => group.id === book.groupId)?.name;
+  for (const group of extractBookGroups(book)) {
+    if (group.name && group.name.trim()) {
+      return group.name;
+    }
+    const found = snapshot.groups.find((g) => g.id === group.id)?.name;
+    if (found && found.trim()) {
+      return found;
+    }
   }
   return undefined;
 }
@@ -215,13 +273,16 @@ export function resolveBookAction(input: {
 
   if (match.status === "matched") {
     const remote = match.book;
-    const groupNameNorm = normalizeLabel(resolveGroupName(remote, snapshot));
+    const bookGroupEntries = resolveBookGroupEntries(remote, snapshot);
     const sourceNameNorm = normalizeLabel(resolveSourceName(remote, snapshot));
 
     const protectedGroupSet = new Set(
       prefs.protectedPhysicalGroupNames.map((n) => normalizeLabel(n)),
     );
-    if (groupNameNorm && protectedGroupSet.has(groupNameNorm)) {
+    const isProtectedPhysical = bookGroupEntries.some((entry) =>
+      entry.names.some((name) => protectedGroupSet.has(name)),
+    );
+    if (isProtectedPhysical) {
       return {
         action: "append-physical",
         matchTier: match.tier,
@@ -237,9 +298,12 @@ export function resolveBookAction(input: {
     const wishlistSourceSet = new Set(
       prefs.wishlistSourceNames.map((n) => normalizeLabel(n)),
     );
+    const matchedWishlistGroup = bookGroupEntries.find((entry) =>
+      entry.names.some((name) => wishlistGroupSet.has(name)),
+    );
     const isWishlist =
-      (groupNameNorm && wishlistGroupSet.has(groupNameNorm)) ||
-      (sourceNameNorm && wishlistSourceSet.has(sourceNameNorm));
+      Boolean(matchedWishlistGroup) ||
+      (Boolean(sourceNameNorm) && wishlistSourceSet.has(sourceNameNorm));
 
     if (isWishlist) {
       const patch = buildEmptyFieldPatch(remote, zoteroBook);
@@ -253,14 +317,22 @@ export function resolveBookAction(input: {
         patch.readStatusChangedTime = nowMs;
       }
 
-      const moveToGroup =
+      const alreadyInTargetGroup =
         targetReadingGroupId !== undefined &&
-        remote.groupId !== targetReadingGroupId
-          ? {
-              targetGroupId: targetReadingGroupId,
-              sourceGroupId: remote.groupId,
-            }
-          : undefined;
+        bookHasGroupId(remote, targetReadingGroupId);
+      let moveToGroup:
+        | { targetGroupId: number; sourceGroupId?: number }
+        | undefined;
+      if (targetReadingGroupId !== undefined && !alreadyInTargetGroup) {
+        const sourceGroupId =
+          matchedWishlistGroup?.id ??
+          toPositiveGroupId(remote.groupId) ??
+          extractBookGroups(remote)[0]?.id;
+        moveToGroup =
+          sourceGroupId !== undefined
+            ? { targetGroupId: targetReadingGroupId, sourceGroupId }
+            : { targetGroupId: targetReadingGroupId };
+      }
 
       return {
         action: "promote-wishlist",
