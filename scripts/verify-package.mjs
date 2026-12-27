@@ -146,13 +146,75 @@ function main() {
   const expectedUpdateFile = pkg.version.includes("-")
     ? "update-beta.json"
     : "update.json";
-  if (
-    typeof zoteroApp?.update_url !== "string" ||
-    !zoteroApp.update_url.endsWith(`/${expectedUpdateFile}`)
-  ) {
+  const expectedUpdateUrl = `https://github.com/Zonezzc/zotero-xmnote/releases/download/release/${expectedUpdateFile}`;
+  if (zoteroApp?.update_url !== expectedUpdateUrl) {
     fail(
-      `manifest update_url should end with /${expectedUpdateFile}, got ${zoteroApp?.update_url}`,
+      `manifest update_url mismatch: expected ${expectedUpdateUrl}, got ${zoteroApp?.update_url}`,
     );
+  }
+
+  // Verify package-lock.json version parity
+  const lockPath = path.join(ROOT, "package-lock.json");
+  if (fs.existsSync(lockPath)) {
+    const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    if (lock.version !== pkg.version) {
+      fail(
+        `package-lock.json root version mismatch: ${lock.version} !== ${pkg.version}`,
+      );
+    }
+    if (lock.packages?.[""]?.version !== pkg.version) {
+      fail(
+        `package-lock.json packages[""].version mismatch: ${lock.packages?.[""]?.version} !== ${pkg.version}`,
+      );
+    }
+  }
+
+  // Verify emitted update manifest JSON
+  const updateJsonPath = path.join(BUILD_DIR, expectedUpdateFile);
+  if (!fs.existsSync(updateJsonPath)) {
+    fail(`Missing emitted update manifest: ${expectedUpdateFile}`);
+  } else {
+    const updateJson = JSON.parse(fs.readFileSync(updateJsonPath, "utf8"));
+    const updates = updateJson?.addons?.[pkg.config.addonID]?.updates;
+    const latestUpdate =
+      Array.isArray(updates) && updates.length > 0
+        ? updates[updates.length - 1]
+        : undefined;
+    const expectedUpdateLink = `https://github.com/Zonezzc/zotero-xmnote/releases/download/v${pkg.version}/${path.basename(xpiPath)}`;
+    if (!latestUpdate) {
+      fail(
+        `${expectedUpdateFile} missing updates array for ${pkg.config.addonID}`,
+      );
+    } else {
+      if (latestUpdate.version !== pkg.version) {
+        fail(
+          `${expectedUpdateFile} version mismatch: ${latestUpdate.version} !== ${pkg.version}`,
+        );
+      }
+      if (latestUpdate.update_link !== expectedUpdateLink) {
+        fail(
+          `${expectedUpdateFile} update_link mismatch: expected ${expectedUpdateLink}, got ${latestUpdate.update_link}`,
+        );
+      }
+      if (
+        typeof latestUpdate.update_hash !== "string" ||
+        !latestUpdate.update_hash.startsWith("sha512:")
+      ) {
+        fail(
+          `${expectedUpdateFile} update_hash must start with "sha512:", got ${latestUpdate.update_hash}`,
+        );
+      }
+      if (latestUpdate.applications?.zotero?.strict_min_version !== "8.0") {
+        fail(
+          `${expectedUpdateFile} strict_min_version mismatch: ${latestUpdate.applications?.zotero?.strict_min_version}`,
+        );
+      }
+      if (latestUpdate.applications?.zotero?.strict_max_version !== "11.*") {
+        fail(
+          `${expectedUpdateFile} strict_max_version mismatch: ${latestUpdate.applications?.zotero?.strict_max_version}`,
+        );
+      }
+    }
   }
 
   // Verify prefs.js namespace

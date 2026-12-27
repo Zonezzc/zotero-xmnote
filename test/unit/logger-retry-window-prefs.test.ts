@@ -662,3 +662,46 @@ describe("Zotero 11.0 runtime compatibility", () => {
     }
   });
 });
+
+describe("Release packaging metadata", () => {
+  it("keeps package.json and package-lock.json aligned on stable 2.0.0 and configures update.json", async () => {
+    const pkgRaw = await fs.readFile(
+      path.resolve(process.cwd(), "package.json"),
+      "utf8",
+    );
+    const pkg = JSON.parse(pkgRaw) as { version: string };
+    assert.equal(pkg.version, "2.0.0");
+    assert.equal(pkg.version.includes("-"), false);
+
+    const lockRaw = await fs.readFile(
+      path.resolve(process.cwd(), "package-lock.json"),
+      "utf8",
+    );
+    const lock = JSON.parse(lockRaw) as {
+      version: string;
+      packages?: Record<string, { version?: string }>;
+    };
+    assert.equal(lock.version, pkg.version);
+    assert.equal(lock.packages?.[""]?.version, pkg.version);
+
+    const manifestRaw = await fs.readFile(
+      path.resolve(process.cwd(), "addon/manifest.json"),
+      "utf8",
+    );
+    const manifest = JSON.parse(manifestRaw) as {
+      version?: string;
+      applications?: { zotero?: { update_url?: string } };
+    };
+    assert.equal(manifest.version, "__buildVersion__");
+    assert.equal(manifest.applications?.zotero?.update_url, "__updateURL__");
+
+    const configRaw = await fs.readFile(
+      path.resolve(process.cwd(), "zotero-plugin.config.ts"),
+      "utf8",
+    );
+    assert.match(
+      configRaw,
+      /pkg\.version\.includes\("-"\)\s*\?\s*"update-beta\.json"\s*:\s*"update\.json"/,
+    );
+  });
+});

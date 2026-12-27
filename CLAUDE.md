@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for coding agents working in `Zonezzc/zotero-xmnote` (`v2.0.0-beta.1`).
+Guidance for coding agents working in `Zonezzc/zotero-xmnote` (`v2.0.0`).
 
 ## Version & Legacy Isolation
 
