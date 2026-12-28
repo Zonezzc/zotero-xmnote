@@ -41,7 +41,7 @@
     "mocha": "^11.7.1",
     "prettier": "^3.6.2",
     "tsx": "^4.19.4",
-    "typescript": "^5.9.2",
+    "typescript": "^7.1.2",
     "zotero-plugin-scaffold": "^0.9.4",
     "zotero-types": "^4.1.3"
   },
